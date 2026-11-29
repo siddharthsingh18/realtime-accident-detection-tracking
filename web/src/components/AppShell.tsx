@@ -335,7 +335,8 @@ export const AppShell: React.FC = () => {
         <div className="flex items-center gap-3 relative z-10 min-w-0">
           <button
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-            className="sm:hidden p-1.5 rounded-lg border border-[var(--border-base)] text-slate-300 hover:text-white"
+            className="sm:hidden min-h-[44px] min-w-[44px] flex items-center justify-center p-2 rounded-xl border border-[var(--border-base)] bg-slate-800/80 text-slate-300 hover:text-white"
+            aria-label="Toggle navigation menu"
             title="Toggle Mobile Navigation"
           >
             {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
@@ -714,7 +715,7 @@ export const AppShell: React.FC = () => {
                             setMobileMenuOpen(false);
                             navigate(item.to);
                           }}
-                          className={`flex items-center gap-2 p-2 rounded-lg text-xs font-semibold ${
+                          className={`flex items-center gap-2.5 p-2.5 min-h-[44px] rounded-xl text-xs font-semibold ${
                             location.pathname === item.to
                               ? "bg-cyan-500/20 text-cyan-300 border border-cyan-500/50"
                               : "bg-slate-900/60 text-slate-300 border border-slate-800"
