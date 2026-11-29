@@ -1,83 +1,252 @@
 /**
- * Cinematic Traffic Control Room - Design Tokens
- * Variables define colors, lighting, surfaces, glassmorphism, and motion.
+ * Mission Control Design System Tokens
+ * Single source of truth for spacing, typography, colors, elevation, and motion.
+ * Supports dark mission control theme (hero) and high-contrast light theme.
  */
 
 :root {
-  /* Surface colors - Dark Control Room (Default) */
-  --bg-base: #030712;
-  --bg-surface: #0b1120;
-  --bg-surface-glass: rgba(11, 17, 32, 0.72);
+  /* =========================================================================
+     1. Spacing Scale (4px base)
+     ========================================================================= */
+  --space-0: 0px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+
+  /* =========================================================================
+     2. Typography Families & Scales
+     ========================================================================= */
+  --font-display: "Chakra Petch", Rajdhani, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* 7-step Type Scale with Line Heights */
+  --text-2xs: 0.6875rem; /* 11px */
+  --text-2xs-lh: 0.875rem; /* 14px */
+  --text-xs: 0.75rem;     /* 12px */
+  --text-xs-lh: 1rem;       /* 16px */
+  --text-sm: 0.875rem;    /* 14px */
+  --text-sm-lh: 1.25rem;    /* 20px */
+  --text-base: 1rem;      /* 16px */
+  --text-base-lh: 1.5rem;   /* 24px */
+  --text-lg: 1.125rem;    /* 18px */
+  --text-lg-lh: 1.75rem;    /* 28px */
+  --text-xl: 1.25rem;     /* 20px */
+  --text-xl-lh: 1.75rem;    /* 28px */
+  --text-2xl: 1.5rem;     /* 24px */
+  --text-2xl-lh: 2rem;      /* 32px */
+  --text-3xl: 1.875rem;   /* 30px */
+  --text-3xl-lh: 2.25rem;   /* 36px */
+
+  /* =========================================================================
+     3. Border Radii
+     ========================================================================= */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-2xl: 20px;
+  --radius-full: 9999px;
+
+  /* =========================================================================
+     4. Dark Theme Surfaces & Base Colors (Default Hero)
+     ========================================================================= */
+  --bg-app: #030712;               /* Ultra-deep obsidian */
+  --bg-surface-base: #080d1a;       /* Panel base */
+  --bg-surface-elevated: #0f172a;   /* Cards & dropdowns */
+  --bg-surface-glass: rgba(11, 18, 34, 0.75);
   --bg-surface-glass-subtle: rgba(15, 23, 42, 0.55);
-  --bg-surface-glass-solid: rgba(15, 23, 42, 0.88);
+  --bg-surface-overlay: rgba(2, 6, 23, 0.85);
 
-  /* Glass borders & highlights */
+  --border-subtle: rgba(255, 255, 255, 0.07);
+  --border-base: rgba(255, 255, 255, 0.12);
+  --border-prominent: rgba(255, 255, 255, 0.22);
   --border-glass: rgba(255, 255, 255, 0.08);
-  --border-glass-highlight: rgba(0, 240, 255, 0.25);
-  --border-glass-subtle: rgba(100, 116, 139, 0.2);
-  --inner-highlight: inset 0 1px 1px 0 rgba(255, 255, 255, 0.1);
 
-  /* Brand Accents - Neon Cyan & Electric Blue */
-  --accent-cyan: #00f0ff;
-  --accent-cyan-dim: rgba(0, 240, 255, 0.15);
-  --accent-cyan-glow: 0 0 20px rgba(0, 240, 255, 0.45);
-  --accent-blue: #0284c7;
-  --accent-blue-dim: rgba(2, 132, 199, 0.15);
-
-  /* State Colors */
-  --color-accident: #ef4444;
-  --color-critical-glow: 0 0 25px rgba(239, 68, 68, 0.55);
-  --color-maintained: #f59e0b;
-  --color-warning-glow: 0 0 20px rgba(245, 158, 11, 0.4);
-  --color-vehicle: #38bdf8;
-  --color-safe: #10b981;
-  --color-safe-glow: 0 0 20px rgba(16, 185, 129, 0.4);
-
-  /* Typography Colors */
+  /* Text & Foreground */
   --text-primary: #f8fafc;
   --text-secondary: #94a3b8;
   --text-muted: #64748b;
-  --text-cyan: #38bdf8;
+  --text-faint: #475569;
+  --text-inverse: #020617;
 
-  /* Shadows */
-  --shadow-glass: 0 8px 32px 0 rgba(0, 0, 0, 0.45);
-  --shadow-elevated: 0 20px 40px -15px rgba(0, 0, 0, 0.6);
+  /* =========================================================================
+     5. Elevation System (4 Levels: Shadow + Border)
+     ========================================================================= */
+  --elevation-1-shadow: 0 1px 3px rgba(0, 0, 0, 0.4), 0 1px 2px rgba(0, 0, 0, 0.3);
+  --elevation-1-border: 1px solid var(--border-subtle);
 
-  /* Motion & Easing Tokens */
-  --motion-fast: 150ms;
-  --motion-normal: 250ms;
-  --motion-slow: 400ms;
+  --elevation-2-shadow: 0 4px 14px -2px rgba(0, 0, 0, 0.55), 0 2px 6px -1px rgba(0, 0, 0, 0.4);
+  --elevation-2-border: 1px solid var(--border-base);
+
+  --elevation-3-shadow: 0 12px 32px -4px rgba(0, 0, 0, 0.7), 0 4px 12px -2px rgba(0, 0, 0, 0.5);
+  --elevation-3-border: 1px solid var(--border-prominent);
+
+  --elevation-4-shadow: 0 24px 56px -8px rgba(0, 0, 0, 0.85), 0 8px 24px -4px rgba(0, 0, 0, 0.6);
+  --elevation-4-border: 1px solid rgba(0, 240, 255, 0.3);
+
+  /* =========================================================================
+     6. Color Discipline: Primary Brand Accent (Tactical Cyan)
+     ========================================================================= */
+  --accent-primary: #00f0ff;
+  --accent-primary-hover: #38bdf8;
+  --accent-primary-active: #0284c7;
+  --accent-primary-dim: rgba(0, 240, 255, 0.12);
+  --accent-primary-subtle: rgba(0, 240, 255, 0.06);
+  --accent-primary-border: rgba(0, 240, 255, 0.35);
+  --accent-primary-glow: 0 0 20px rgba(0, 240, 255, 0.35);
+  --accent-primary-fg: #030712;
+
+  /* =========================================================================
+     7. Semantic Colors (Status ONLY - No decorative use)
+     ========================================================================= */
+  /* Critical / Accident / Error */
+  --color-critical-bg: rgba(239, 68, 68, 0.14);
+  --color-critical-border: rgba(239, 68, 68, 0.45);
+  --color-critical-text: #fca5a5;
+  --color-critical-solid: #ef4444;
+  --color-critical-glow: 0 0 24px rgba(239, 68, 68, 0.45);
+
+  /* Warning / Maintained / Caution */
+  --color-warning-bg: rgba(245, 158, 11, 0.14);
+  --color-warning-border: rgba(245, 158, 11, 0.45);
+  --color-warning-text: #fcd34d;
+  --color-warning-solid: #f59e0b;
+  --color-warning-glow: 0 0 20px rgba(245, 158, 11, 0.4);
+
+  /* Success / Normal / Verified */
+  --color-success-bg: rgba(16, 185, 129, 0.14);
+  --color-success-border: rgba(16, 185, 129, 0.45);
+  --color-success-text: #6ee7b7;
+  --color-success-solid: #10b981;
+  --color-success-glow: 0 0 20px rgba(16, 185, 129, 0.35);
+
+  /* Info / Telemetry / Neutral */
+  --color-info-bg: rgba(56, 189, 248, 0.12);
+  --color-info-border: rgba(56, 189, 248, 0.35);
+  --color-info-text: #7dd3fc;
+  --color-info-solid: #0284c7;
+
+  /* Lab / Developer Tools */
+  --color-lab-bg: rgba(168, 85, 247, 0.14);
+  --color-lab-border: rgba(168, 85, 247, 0.45);
+  --color-lab-text: #d8b4fe;
+  --color-lab-solid: #a855f7;
+
+  /* =========================================================================
+     8. Motion & Easing Tokens
+     ========================================================================= */
+  --motion-instant: 120ms;
+  --motion-fast: 200ms;
+  --motion-normal: 320ms;
+  --motion-slow: 500ms;
+
   --ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-smooth: cubic-bezier(0.4, 0, 0.2, 1);
-
-  /* Spotlight defaults */
-  --mouse-x: 50%;
-  --mouse-y: 50%;
+  --ease-out: cubic-bezier(0, 0, 0.2, 1);
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-/* Light Theme Variant */
+/* =========================================================================
+   Light Theme Tokens (Refined & Polished Mission Control Inversion)
+   ========================================================================= */
+html.light,
 html:not(.dark) {
-  --bg-base: #f1f5f9;
-  --bg-surface: #ffffff;
-  --bg-surface-glass: rgba(255, 255, 255, 0.82);
-  --bg-surface-glass-subtle: rgba(248, 250, 252, 0.7);
-  --bg-surface-glass-solid: rgba(255, 255, 255, 0.95);
+  --bg-app: #f8fafc;               /* Crisp light slate */
+  --bg-surface-base: #ffffff;       /* Pure white panels */
+  --bg-surface-elevated: #f1f5f9;   /* Cards & dropdowns */
+  --bg-surface-glass: rgba(255, 255, 255, 0.88);
+  --bg-surface-glass-subtle: rgba(241, 245, 249, 0.85);
+  --bg-surface-overlay: rgba(15, 23, 42, 0.65);
 
+  --border-subtle: rgba(15, 23, 42, 0.08);
+  --border-base: rgba(15, 23, 42, 0.14);
+  --border-prominent: rgba(15, 23, 42, 0.25);
   --border-glass: rgba(15, 23, 42, 0.1);
-  --border-glass-highlight: rgba(2, 132, 199, 0.35);
-  --border-glass-subtle: rgba(148, 163, 184, 0.25);
-  --inner-highlight: inset 0 1px 1px 0 rgba(255, 255, 255, 0.8);
 
-  --accent-cyan: #0284c7;
-  --accent-cyan-dim: rgba(2, 132, 199, 0.12);
-  --accent-cyan-glow: 0 0 15px rgba(2, 132, 199, 0.25);
-  --accent-blue: #0369a1;
+  /* High Contrast Text */
+  --text-primary: #0f172a;          /* Slate 900 (15:1 contrast) */
+  --text-secondary: #475569;        /* Slate 600 (5.8:1 contrast) */
+  --text-muted: #64748b;            /* Slate 500 (4.6:1 contrast - WCAG AA pass) */
+  --text-faint: #94a3b8;
+  --text-inverse: #f8fafc;
 
-  --text-primary: #0f172a;
-  --text-secondary: #475569;
-  --text-muted: #94a3b8;
-  --text-cyan: #0284c7;
+  /* Elevation for Light Theme */
+  --elevation-1-shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+  --elevation-1-border: 1px solid var(--border-subtle);
 
-  --shadow-glass: 0 8px 30px 0 rgba(15, 23, 42, 0.08);
-  --shadow-elevated: 0 16px 36px -10px rgba(15, 23, 42, 0.12);
+  --elevation-2-shadow: 0 4px 12px -2px rgba(15, 23, 42, 0.08), 0 2px 4px -1px rgba(15, 23, 42, 0.04);
+  --elevation-2-border: 1px solid var(--border-base);
+
+  --elevation-3-shadow: 0 12px 28px -4px rgba(15, 23, 42, 0.12), 0 4px 10px -2px rgba(15, 23, 42, 0.06);
+  --elevation-3-border: 1px solid var(--border-prominent);
+
+  --elevation-4-shadow: 0 20px 48px -8px rgba(15, 23, 42, 0.18), 0 8px 16px -4px rgba(15, 23, 42, 0.08);
+  --elevation-4-border: 1px solid rgba(2, 132, 199, 0.4);
+
+  /* Primary Accent in Light Theme */
+  --accent-primary: #0284c7;        /* Sky 600 */
+  --accent-primary-hover: #0369a1;  /* Sky 700 */
+  --accent-primary-active: #075985;
+  --accent-primary-dim: rgba(2, 132, 199, 0.12);
+  --accent-primary-subtle: rgba(2, 132, 199, 0.06);
+  --accent-primary-border: rgba(2, 132, 199, 0.4);
+  --accent-primary-glow: 0 0 14px rgba(2, 132, 199, 0.25);
+  --accent-primary-fg: #ffffff;
+
+  /* Semantic Colors for Light Theme */
+  --color-critical-bg: #fee2e2;
+  --color-critical-border: #f87171;
+  --color-critical-text: #b91c1c;   /* WCAG AAA high contrast */
+  --color-critical-solid: #dc2626;
+  --color-critical-glow: 0 0 16px rgba(220, 38, 38, 0.25);
+
+  --color-warning-bg: #fef3c7;
+  --color-warning-border: #fbbf24;
+  --color-warning-text: #b45309;
+  --color-warning-solid: #d97706;
+  --color-warning-glow: 0 0 14px rgba(217, 119, 6, 0.2);
+
+  --color-success-bg: #d1fae5;
+  --color-success-border: #34d399;
+  --color-success-text: #047857;
+  --color-success-solid: #059669;
+  --color-success-glow: 0 0 14px rgba(5, 150, 105, 0.2);
+
+  --color-info-bg: #e0f2fe;
+  --color-info-border: #38bdf8;
+  --color-info-text: #0369a1;
+  --color-info-solid: #0284c7;
+
+  --color-lab-bg: #f3e8ff;
+  --color-lab-border: #c084fc;
+  --color-lab-text: #7e22ce;
+  --color-lab-solid: #9333ea;
+}
+
+/* =========================================================================
+   Reduced Motion Accessibility Rules
+   ========================================================================= */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-instant: 0ms !important;
+    --motion-fast: 0ms !important;
+    --motion-normal: 0ms !important;
+    --motion-slow: 0ms !important;
+  }
+
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

@@ -8,17 +8,31 @@ export default {
   theme: {
     extend: {
       colors: {
-        'brand-accident': 'var(--color-accident)',
-        'brand-maintained': 'var(--color-maintained)',
-        'brand-vehicle': 'var(--color-vehicle)',
-        'brand-safe': 'var(--color-safe)',
-        'accent-cyan': 'var(--accent-cyan)',
-        'accent-cyan-dim': 'var(--accent-cyan-dim)',
+        'brand-accident': 'var(--color-critical-solid)',
+        'brand-maintained': 'var(--color-warning-solid)',
+        'brand-vehicle': 'var(--color-info-solid)',
+        'brand-safe': 'var(--color-success-solid)',
+        'accent-cyan': 'var(--accent-primary)',
+        'accent-cyan-dim': 'var(--accent-primary-dim)',
+        app: 'var(--bg-app)',
+        surface: 'var(--bg-surface-base)',
+        elevated: 'var(--bg-surface-elevated)',
+        'text-primary': 'var(--text-primary)',
+        'text-secondary': 'var(--text-secondary)',
+        'text-muted': 'var(--text-muted)',
       },
       fontFamily: {
         sans: ['-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'Roboto', 'Helvetica Neue', 'Arial', 'sans-serif'],
         display: ['"Chakra Petch"', 'Rajdhani', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
         mono: ['"JetBrains Mono"', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', 'monospace'],
+      },
+      borderRadius: {
+        xs: 'var(--radius-xs)',
+        sm: 'var(--radius-sm)',
+        md: 'var(--radius-md)',
+        lg: 'var(--radius-lg)',
+        xl: 'var(--radius-xl)',
+        '2xl': 'var(--radius-2xl)',
       },
       animation: {
         'radar-sweep': 'radar-sweep 4s linear infinite',
@@ -39,4 +53,3 @@ export default {
   },
   plugins: [],
 }
-
