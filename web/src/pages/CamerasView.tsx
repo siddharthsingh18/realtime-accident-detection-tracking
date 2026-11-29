@@ -4,7 +4,7 @@ import { CameraItem } from "../api/types";
 import { useSessionStore } from "../store/useSessionStore";
 import { GlassCard } from "../components/ui/GlassCard";
 import { CameraLocationPicker } from "../components/CameraLocationPicker";
-import { Button } from "../components/ui";
+import { Button, SkeletonRow, EmptyState } from "../components/ui";
 import {
   Camera,
   MapPin,
@@ -454,7 +454,19 @@ export const CamerasView: React.FC = () => {
           </div>
 
           {loading && (
-            <div className="p-4 text-xs font-mono text-slate-500">Loading cameras...</div>
+            <div className="space-y-2">
+              <SkeletonRow />
+              <SkeletonRow />
+              <SkeletonRow />
+            </div>
+          )}
+
+          {!loading && cameras.length === 0 && (
+            <EmptyState
+              icon={Camera}
+              title="No Cameras Registered"
+              description="No active CCTV cameras detected on the network. Configure streams or add cameras in backend."
+            />
           )}
 
           {cameras.map((cam) => {

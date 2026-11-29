@@ -318,7 +318,7 @@ export const useSessionStore = create<SessionState>((set) => ({
   addToast: (toast) => {
     const id = `toast_${Date.now()}_${Math.random()}`;
     const newToast: ToastItem = { ...toast, id, timestamp: Date.now() };
-    set((state) => ({ toasts: [newToast, ...state.toasts].slice(0, 5) }));
+    set((state) => ({ toasts: [newToast, ...state.toasts].slice(0, 3) }));
 
     // Auto dismiss after 7s (or 10s for undo)
     const timeout = toast.type === "undo" ? 10000 : 7000;

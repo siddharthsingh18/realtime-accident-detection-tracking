@@ -14,27 +14,42 @@ export const ToastContainer: React.FC = () => {
   );
   const navigate = useNavigate();
 
+  // Max 3 visible toasts
+  const visibleToasts = toasts.slice(0, 3);
+
   return (
     <div
       aria-live="polite"
       aria-atomic="false"
-      className="fixed bottom-12 right-4 z-50 flex flex-col gap-2.5 max-w-sm w-full pointer-events-none"
+      className="fixed bottom-12 right-4 z-50 flex flex-col items-end gap-2.5 max-w-sm w-full pointer-events-none"
     >
-      <AnimatePresence>
-        {toasts.map((toast) => {
+      <AnimatePresence mode="popLayout">
+        {visibleToasts.map((toast, index) => {
           const isAlert = toast.type === "confirmed";
           const isUndo = toast.type === "undo";
+          const durationSec = isUndo ? 10 : 7;
+
+          // Depth styling
+          const scale = 1 - index * 0.04;
+          const translateY = index * 4;
+          const zIndex = 30 - index;
 
           return (
             <motion.div
               key={toast.id}
               role="alert"
               layout
-              initial={{ opacity: 0, x: 40, scale: 0.95 }}
-              animate={{ opacity: 1, x: 0, scale: 1 }}
-              exit={{ opacity: 0, x: 30, scale: 0.92 }}
-              transition={{ type: "spring", stiffness: 420, damping: 28 }}
-              className={`pointer-events-auto p-3.5 rounded-xl border shadow-2xl backdrop-blur-xl transition-all ${
+              initial={{ opacity: 0, x: 50, scale: 0.9 }}
+              animate={{
+                opacity: 1 - index * 0.12,
+                x: 0,
+                scale,
+                y: translateY,
+              }}
+              exit={{ opacity: 0, x: 40, scale: 0.85 }}
+              transition={{ type: "spring", stiffness: 400, damping: 28 }}
+              style={{ zIndex }}
+              className={`relative overflow-hidden pointer-events-auto p-3.5 rounded-xl border shadow-2xl backdrop-blur-xl w-full transition-shadow ${
                 isAlert
                   ? "bg-slate-950/95 border-rose-500/80 text-white shadow-[0_0_25px_rgba(244,63,94,0.35)] ring-1 ring-rose-500/40"
                   : isUndo
@@ -43,7 +58,7 @@ export const ToastContainer: React.FC = () => {
               }`}
             >
               <div className="flex items-start justify-between gap-3">
-                <div className="flex items-start gap-2.5">
+                <div className="flex items-start gap-2.5 min-w-0">
                   <div className="mt-0.5 shrink-0">
                     {isAlert ? (
                       <div className="p-1 rounded-md bg-rose-500/20 text-rose-400">
@@ -55,11 +70,11 @@ export const ToastContainer: React.FC = () => {
                       </div>
                     )}
                   </div>
-                  <div>
-                    <div className="text-xs font-bold uppercase tracking-wider font-display">
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold uppercase tracking-wider font-display truncate">
                       {toast.title}
                     </div>
-                    <div className="text-[11px] text-slate-300 mt-0.5 leading-snug">
+                    <div className="text-[11px] text-slate-300 mt-0.5 leading-snug line-clamp-2">
                       {toast.message}
                     </div>
                   </div>
@@ -67,8 +82,8 @@ export const ToastContainer: React.FC = () => {
 
                 <button
                   onClick={() => removeToast(toast.id)}
-                  aria-label="Dismiss toast"
-                  className="text-slate-400 hover:text-white p-1 rounded-md hover:bg-slate-800/60 transition"
+                  aria-label="Dismiss notification"
+                  className="text-slate-400 hover:text-white p-1 rounded-md hover:bg-slate-800/60 transition shrink-0"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -108,6 +123,16 @@ export const ToastContainer: React.FC = () => {
                   </button>
                 </div>
               )}
+
+              {/* Auto-dismiss progress bar */}
+              <motion.div
+                initial={{ width: "100%" }}
+                animate={{ width: "0%" }}
+                transition={{ duration: durationSec, ease: "linear" }}
+                className={`absolute bottom-0 left-0 h-[2px] ${
+                  isAlert ? "bg-rose-500" : isUndo ? "bg-cyan-400" : "bg-slate-400/60"
+                }`}
+              />
             </motion.div>
           );
         })}

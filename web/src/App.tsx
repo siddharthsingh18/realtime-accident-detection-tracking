@@ -35,8 +35,15 @@ export const App: React.FC = () => {
         <BrowserRouter>
           <Suspense
             fallback={
-              <div className="min-h-screen bg-slate-950 flex items-center justify-center text-slate-500 font-mono text-xs">
-                Loading Incident Console...
+              <div
+                role="status"
+                aria-label="Loading workspace module..."
+                className="min-h-screen bg-slate-950 flex flex-col items-center justify-center gap-3 text-slate-400 font-mono text-xs select-none"
+              >
+                <div className="w-10 h-10 rounded-xl border-2 border-dashed border-cyan-500/50 animate-spin" />
+                <span className="tracking-widest uppercase text-[11px] text-cyan-400 font-bold">
+                  Loading Mission Control Module...
+                </span>
               </div>
             }
           >
