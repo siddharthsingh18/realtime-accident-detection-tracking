@@ -362,6 +362,8 @@ const CameraTile: React.FC<TileProps> = ({
   const [latestFrame, setLatestFrame] = useState<Blob | null>(null);
   const setCameraTelemetry = useSessionStore((s) => s.setCameraTelemetry);
   const setCameraStatus = useSessionStore((s) => s.setCameraStatus);
+  const recentIncidentCameraId = useSessionStore((s) => s.recentIncidentCameraId);
+  const isRecentIncident = recentIncidentCameraId === cameraId;
 
   // Run mock or real loop for this tile
   useEffect(() => {
@@ -445,7 +447,11 @@ const CameraTile: React.FC<TileProps> = ({
       onClick={onClick}
       onDoubleClick={onDoubleClick}
       className={`group relative rounded-2xl overflow-hidden bg-surface/80 dark:bg-slate-900 border transition-all duration-200 cursor-pointer flex flex-col justify-between shadow-xl ${
-        isSelected ? "ring-2 ring-[var(--accent-primary)] shadow-[var(--accent-primary-glow)]" : ""
+        isRecentIncident
+          ? "ring-4 ring-rose-500 shadow-[0_0_35px_rgba(244,63,94,0.6)] border-rose-500 animate-pulse"
+          : isSelected
+          ? "ring-2 ring-[var(--accent-primary)] shadow-[var(--accent-primary-glow)]"
+          : ""
       } ${
         isConfirmedAlert
           ? "border-rose-500/80 shadow-[0_0_24px_rgba(239,68,68,0.25)]"

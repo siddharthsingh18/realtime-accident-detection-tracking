@@ -46,6 +46,7 @@ import { AlertDrawer } from "./AlertDrawer";
 import { CommandPalette } from "./CommandPalette";
 import { KeyboardHelpModal } from "./KeyboardHelpModal";
 import { PerformanceOverlay } from "./dev/PerformanceOverlay";
+import { BootSequence } from "./BootSequence";
 
 export const AppShell: React.FC = () => {
   const { t, i18n } = useTranslation();
@@ -71,6 +72,8 @@ export const AppShell: React.FC = () => {
     setEffectsQuality,
     devToolsEnabled,
     tileCameras,
+    incidentFlashActive,
+    triggerIncidentAlert,
   } = useSessionStore(
     useShallow((s) => ({
       theme: s.theme,
@@ -91,8 +94,12 @@ export const AppShell: React.FC = () => {
       setEffectsQuality: s.setEffectsQuality,
       devToolsEnabled: s.devToolsEnabled,
       tileCameras: s.tileCameras,
+      incidentFlashActive: s.incidentFlashActive,
+      triggerIncidentAlert: s.triggerIncidentAlert,
     }))
   );
+
+  const [bootSequenceActive, setBootSequenceActive] = useState(true);
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     try {
@@ -213,6 +220,7 @@ export const AppShell: React.FC = () => {
       try {
         const data = JSON.parse(rawData);
         playAlertChime(isMutedRef.current);
+        triggerIncidentAlert(data.camera_id);
         addToast({
           type: "confirmed",
           title: `Accident Confirmed [${data.camera_id || "Camera"}]`,
@@ -583,9 +591,23 @@ export const AppShell: React.FC = () => {
                         </div>
 
                         {!sidebarCollapsed && item.badge !== undefined && item.badge > 0 && (
-                          <span className="relative z-10 px-1.5 py-0.5 rounded-full text-[10px] font-mono font-black bg-rose-600 text-white animate-pulse">
+                          <motion.span
+                            key={item.badge}
+                            initial={{ scale: 0.7 }}
+                            animate={{ scale: [1, 1.45, 0.95, 1.1, 1] }}
+                            transition={{ type: "spring", stiffness: 450, damping: 20 }}
+                            className="relative z-10 px-1.5 py-0.5 rounded-full text-[10px] font-mono font-black bg-rose-600 text-white shadow-[0_0_8px_rgba(244,63,94,0.6)]"
+                          >
                             {item.badge}
-                          </span>
+                          </motion.span>
+                        )}
+                        {sidebarCollapsed && item.badge !== undefined && item.badge > 0 && (
+                          <motion.span
+                            key={`collapsed-${item.badge}`}
+                            initial={{ scale: 0.6 }}
+                            animate={{ scale: [1, 1.3, 1] }}
+                            className="absolute top-1.5 right-1.5 w-2.5 h-2.5 rounded-full bg-rose-500 shadow-[0_0_6px_rgba(244,63,94,0.8)]"
+                          />
                         )}
                       </NavLink>
                     );
@@ -778,6 +800,26 @@ export const AppShell: React.FC = () => {
           <span className="tabular-nums">{localTime}</span>
         </div>
       </footer>
+
+      {/* Incident Moment Screen Edge Glow */}
+      <AnimatePresence>
+        {incidentFlashActive && (
+          <motion.div
+            key="incident-edge-glow"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.25 }}
+            className="pointer-events-none fixed inset-0 z-50 ring-inset ring-8 ring-rose-500/60 shadow-[inset_0_0_90px_rgba(244,63,94,0.45)]"
+            aria-hidden="true"
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Hero Boot Sequence */}
+      {bootSequenceActive && (
+        <BootSequence onComplete={() => setBootSequenceActive(false)} />
+      )}
 
       {/* Global Modals & Notifications */}
       <ToastContainer />

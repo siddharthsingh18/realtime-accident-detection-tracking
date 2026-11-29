@@ -61,6 +61,8 @@ interface SessionState {
   isKeyboardHelpOpen: boolean;
   isAlertDrawerOpen: boolean;
   toasts: ToastItem[];
+  recentIncidentCameraId: string | null;
+  incidentFlashActive: boolean;
 
   // Actions
   setSource: (source: SourceType) => void;
@@ -94,6 +96,7 @@ interface SessionState {
   setAlertDrawerOpen: (open: boolean) => void;
   addToast: (toast: Omit<ToastItem, "id" | "timestamp">) => void;
   removeToast: (id: string) => void;
+  triggerIncidentAlert: (cameraId?: string) => void;
   resetSession: () => void;
 }
 
@@ -190,6 +193,8 @@ export const useSessionStore = create<SessionState>((set) => ({
   isKeyboardHelpOpen: false,
   isAlertDrawerOpen: false,
   toasts: [],
+  recentIncidentCameraId: null,
+  incidentFlashActive: false,
 
   setSource: (source) => set({ source }),
   setUploadedFile: (uploadedFile) => set({ uploadedFile }),
@@ -323,6 +328,16 @@ export const useSessionStore = create<SessionState>((set) => ({
   },
 
   removeToast: (id) => set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) })),
+
+  triggerIncidentAlert: (cameraId) => {
+    set({
+      recentIncidentCameraId: cameraId || null,
+      incidentFlashActive: true,
+    });
+    setTimeout(() => {
+      set({ incidentFlashActive: false, recentIncidentCameraId: null });
+    }, 2000);
+  },
 
   resetSession: () => set({
     status: "idle",
