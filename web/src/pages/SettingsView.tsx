@@ -197,7 +197,8 @@ export const SettingsView: React.FC = () => {
           </p>
           {warmupError && <p role="alert" className="mt-2 text-[11px] text-rose-300">{warmupError}</p>}
         </div>
-        <GlowButton
+        <Button
+          variant="primary"
           onClick={handleWarmupModels}
           disabled={warmingModels || systemStatus?.inference_status === "ready"}
           className="inline-flex items-center gap-2"
@@ -208,7 +209,7 @@ export const SettingsView: React.FC = () => {
             : systemStatus?.inference_status === "ready"
             ? "Models ready"
             : "Initialize models"}
-        </GlowButton>
+        </Button>
       </GlassCard>
 
       {/* Visual Effects & GPU Rendering Budget */}

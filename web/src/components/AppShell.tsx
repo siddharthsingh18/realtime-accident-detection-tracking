@@ -187,7 +187,6 @@ export const AppShell: React.FC = () => {
     const fetchStatus = async () => {
       try {
         const sys = await api.getSystemStatus();
-        const sys = await api.getSystemStatus();
         setSystemInfo({
           device: sys.device,
           active_sessions: sys.active_sessions,
