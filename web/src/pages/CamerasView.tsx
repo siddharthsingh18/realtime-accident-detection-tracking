@@ -4,11 +4,14 @@ import { CameraItem } from "../api/types";
 import { useSessionStore } from "../store/useSessionStore";
 import { GlassCard } from "../components/ui/GlassCard";
 import { CameraLocationPicker } from "../components/CameraLocationPicker";
+import { Button } from "../components/ui";
 import {
   Camera,
   MapPin,
   Trash2,
   Undo2,
+  Redo2,
+  Magnet,
   ShieldAlert,
   Crosshair,
   CheckCircle2,
@@ -29,6 +32,11 @@ export const CamerasView: React.FC = () => {
 
   // Polygon editor state (stored in canvas pixel coordinates [0..CANVAS_WIDTH, 0..CANVAS_HEIGHT])
   const [points, setPoints] = useState<[number, number][]>([]);
+  const [undoStack, setUndoStack] = useState<[number, number][][]>([]);
+  const [redoStack, setRedoStack] = useState<[number, number][][]>([]);
+  const [snapToEdge, setSnapToEdge] = useState(true);
+  const [isDirty, setIsDirty] = useState(false);
+
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -87,7 +95,11 @@ export const CamerasView: React.FC = () => {
 
   const handleSelectCamera = (cam: CameraItem) => {
     setSelectedCam(cam);
-    setPoints(parseIncomingPoints(cam.ignore_region as any || []));
+    const parsed = parseIncomingPoints(cam.ignore_region as any || []);
+    setPoints(parsed);
+    setUndoStack([]);
+    setRedoStack([]);
+    setIsDirty(false);
     setSelectedIndex(null);
     setHoverIndex(null);
     setSaveStatus(null);
@@ -124,6 +136,22 @@ export const CamerasView: React.FC = () => {
     return null;
   };
 
+  // Snap calculation
+  const applySnap = useCallback(
+    (px: number, py: number): [number, number] => {
+      if (!snapToEdge) return [px, py];
+      const SNAP_THRESHOLD = 14;
+      let sx = px;
+      let sy = py;
+      if (Math.abs(px - 0) <= SNAP_THRESHOLD) sx = 0;
+      else if (Math.abs(px - CANVAS_WIDTH) <= SNAP_THRESHOLD) sx = CANVAS_WIDTH;
+      if (Math.abs(py - 0) <= SNAP_THRESHOLD) sy = 0;
+      else if (Math.abs(py - CANVAS_HEIGHT) <= SNAP_THRESHOLD) sy = CANVAS_HEIGHT;
+      return [sx, sy];
+    },
+    [snapToEdge]
+  );
+
   // Draw polygon, grid, and interactive vertex handles
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -131,107 +159,87 @@ export const CamerasView: React.FC = () => {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    // Clear canvas
+    ctx.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
 
-    // 1. Dark road canvas background with grid
-    ctx.fillStyle = "#090d16";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-    ctx.strokeStyle = "#1e293b";
+    // 1. Draw subtle background coordinate grid
     ctx.lineWidth = 1;
-    for (let x = 0; x < canvas.width; x += 40) {
+    ctx.strokeStyle = "rgba(100, 116, 139, 0.15)";
+    const step = 40;
+    for (let x = 0; x <= CANVAS_WIDTH; x += step) {
       ctx.beginPath();
       ctx.moveTo(x, 0);
-      ctx.lineTo(x, canvas.height);
+      ctx.lineTo(x, CANVAS_HEIGHT);
       ctx.stroke();
     }
-    for (let y = 0; y < canvas.height; y += 40) {
+    for (let y = 0; y <= CANVAS_HEIGHT; y += step) {
       ctx.beginPath();
       ctx.moveTo(0, y);
-      ctx.lineTo(canvas.width, y);
+      ctx.lineTo(CANVAS_WIDTH, y);
       ctx.stroke();
     }
 
-    // 2. Horizon and lane perspective guides
-    ctx.strokeStyle = "#334155";
-    ctx.setLineDash([4, 4]);
+    // 2. Draw mock road vanishing lines
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.12)";
     ctx.beginPath();
-    ctx.moveTo(0, canvas.height * 0.45);
-    ctx.lineTo(canvas.width, canvas.height * 0.45);
+    ctx.moveTo(0, CANVAS_HEIGHT);
+    ctx.lineTo(CANVAS_WIDTH / 2, CANVAS_HEIGHT * 0.35);
+    ctx.lineTo(CANVAS_WIDTH, CANVAS_HEIGHT);
     ctx.stroke();
-    ctx.setLineDash([]);
 
-    // 3. Render Polygon
-    if (points.length > 0) {
-      const strokeColor = mode === "ignore" ? "#f43f5e" : "#10b981";
-      const fillColor =
-        mode === "ignore"
-          ? "rgba(244, 63, 94, 0.28)"
-          : "rgba(16, 185, 129, 0.28)";
+    // 3. Draw Polygon (if 2 or more vertices exist)
+    if (points.length >= 2) {
+      ctx.beginPath();
+      ctx.moveTo(points[0][0], points[0][1]);
+      for (let i = 1; i < points.length; i++) {
+        ctx.lineTo(points[i][0], points[i][1]);
+      }
+      ctx.closePath();
+
+      // Theme-dependent fill & stroke
+      if (mode === "ignore") {
+        ctx.fillStyle = "rgba(239, 68, 68, 0.22)";
+        ctx.strokeStyle = "#f43f5e";
+      } else {
+        ctx.fillStyle = "rgba(16, 185, 129, 0.22)";
+        ctx.strokeStyle = "#10b981";
+      }
+      ctx.lineWidth = 2;
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // 4. Draw interactive Vertex Handles
+    points.forEach(([px, py], i) => {
+      const isHover = hoverIndex === i;
+      const isSel = selectedIndex === i;
 
       ctx.beginPath();
-      ctx.strokeStyle = strokeColor;
-      ctx.lineWidth = 2.5;
-      ctx.fillStyle = fillColor;
+      ctx.arc(px, py, VERTEX_RADIUS + (isHover ? 2 : 0), 0, Math.PI * 2);
 
-      points.forEach(([px, py], i) => {
-        if (i === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      });
-
-      if (points.length >= 3) {
-        ctx.closePath();
-        ctx.fill();
+      if (isSel) {
+        ctx.fillStyle = "#38bdf8";
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 3;
+      } else if (isHover) {
+        ctx.fillStyle = "#facc15";
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 2;
+      } else {
+        ctx.fillStyle = mode === "ignore" ? "#e11d48" : "#059669";
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 2;
       }
+
+      ctx.fill();
       ctx.stroke();
 
-      // Hatch pattern for ignore region to visually designate exclusion
-      if (mode === "ignore" && points.length >= 3) {
-        ctx.save();
-        ctx.clip();
-        ctx.strokeStyle = "rgba(244, 63, 94, 0.20)";
-        ctx.lineWidth = 1.5;
-        for (let i = -canvas.height; i < canvas.width + canvas.height; i += 20) {
-          ctx.beginPath();
-          ctx.moveTo(i, 0);
-          ctx.lineTo(i + canvas.height, canvas.height);
-          ctx.stroke();
-        }
-        ctx.restore();
-      }
-
-      // 4. Render Vertex Handles
-      points.forEach(([px, py], i) => {
-        const isHovered = hoverIndex === i;
-        const isSelected = selectedIndex === i;
-        const isBeingDragged = isDragging && dragIndex === i;
-
-        // Outer glow on hover or drag
-        if (isHovered || isSelected || isBeingDragged) {
-          ctx.beginPath();
-          ctx.arc(px, py, VERTEX_RADIUS + 5, 0, Math.PI * 2);
-          ctx.fillStyle = isSelected
-            ? "rgba(59, 130, 246, 0.45)"
-            : "rgba(244, 63, 94, 0.35)";
-          ctx.fill();
-        }
-
-        // Vertex Circle
-        ctx.beginPath();
-        ctx.arc(px, py, VERTEX_RADIUS, 0, Math.PI * 2);
-        ctx.fillStyle = isSelected ? "#3b82f6" : "#ffffff";
-        ctx.fill();
-        ctx.strokeStyle = strokeColor;
-        ctx.lineWidth = 2.5;
-        ctx.stroke();
-
-        // Label Pill: P1, P2...
-        ctx.fillStyle = "#ffffff";
-        ctx.font = "bold 10px monospace";
-        const label = `P${i + 1}`;
-        ctx.fillText(label, px + 9, py - 6);
-      });
-    }
+      // Vertex label P1, P2...
+      ctx.fillStyle = isSel ? "#38bdf8" : "#cbd5e1";
+      ctx.font = "bold 10px monospace";
+      const label = `P${i + 1}`;
+      ctx.fillText(label, px + 9, py - 6);
+    });
   }, [points, hoverIndex, selectedIndex, isDragging, dragIndex, mode]);
 
   // Canvas Mouse Handlers
@@ -239,24 +247,25 @@ export const CamerasView: React.FC = () => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
-    const x = Math.round(e.clientX - rect.left);
-    const y = Math.round(e.clientY - rect.top);
+    const rawX = Math.round(e.clientX - rect.left);
+    const rawY = Math.round(e.clientY - rect.top);
+    const [x, y] = applySnap(rawX, rawY);
 
-    // Left click only
     if (e.button !== 0) return;
 
     const hit = getVertexAtPosition(x, y);
     if (hit !== null) {
-      // Begin dragging existing vertex
       setIsDragging(true);
       setDragIndex(hit);
       setSelectedIndex(hit);
     } else {
-      // Add new vertex (limit up to 12 vertices)
       if (points.length >= 12) {
         alert("Maximum 12 vertices allowed for exclusion polygon.");
         return;
       }
+      setUndoStack((prev) => [...prev, points]);
+      setRedoStack([]);
+      setIsDirty(true);
       const newPoints: [number, number][] = [...points, [x, y]];
       setPoints(newPoints);
       setSelectedIndex(newPoints.length - 1);
@@ -267,22 +276,26 @@ export const CamerasView: React.FC = () => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
-    const x = Math.max(0, Math.min(CANVAS_WIDTH, Math.round(e.clientX - rect.left)));
-    const y = Math.max(0, Math.min(CANVAS_HEIGHT, Math.round(e.clientY - rect.top)));
+    const rawX = Math.max(0, Math.min(CANVAS_WIDTH, Math.round(e.clientX - rect.left)));
+    const rawY = Math.max(0, Math.min(CANVAS_HEIGHT, Math.round(e.clientY - rect.top)));
+    const [x, y] = applySnap(rawX, rawY);
 
     if (isDragging && dragIndex !== null) {
-      // Move dragged vertex
       const updated = [...points];
       updated[dragIndex] = [x, y];
       setPoints(updated);
+      setIsDirty(true);
     } else {
-      // Hover detection
-      const hit = getVertexAtPosition(x, y);
+      const hit = getVertexAtPosition(rawX, rawY);
       setHoverIndex(hit);
     }
   };
 
   const handleMouseUp = () => {
+    if (isDragging) {
+      setUndoStack((prev) => [...prev, points]);
+      setRedoStack([]);
+    }
     setIsDragging(false);
     setDragIndex(null);
   };
@@ -297,12 +310,14 @@ export const CamerasView: React.FC = () => {
 
     const hit = getVertexAtPosition(x, y);
     if (hit !== null) {
-      // Right-click deletes targeted vertex
       deleteVertex(hit);
     }
   };
 
   const deleteVertex = (idx: number) => {
+    setUndoStack((prev) => [...prev, points]);
+    setRedoStack([]);
+    setIsDirty(true);
     const updated = points.filter((_, i) => i !== idx);
     setPoints(updated);
     if (selectedIndex === idx) {
@@ -313,23 +328,49 @@ export const CamerasView: React.FC = () => {
   };
 
   const handleUndo = () => {
-    if (points.length > 0) {
-      setPoints(points.slice(0, -1));
-      setSelectedIndex(null);
+    if (undoStack.length === 0) {
+      if (points.length > 0) {
+        setRedoStack((prev) => [...prev, points]);
+        setPoints(points.slice(0, -1));
+        setIsDirty(true);
+      }
+      return;
     }
+    const previous = undoStack[undoStack.length - 1];
+    setRedoStack((prev) => [...prev, points]);
+    setUndoStack((prev) => prev.slice(0, -1));
+    setPoints(previous);
+    setIsDirty(true);
+  };
+
+  const handleRedo = () => {
+    if (redoStack.length === 0) return;
+    const next = redoStack[redoStack.length - 1];
+    setUndoStack((prev) => [...prev, points]);
+    setRedoStack((prev) => prev.slice(0, -1));
+    setPoints(next);
+    setIsDirty(true);
   };
 
   const handleClear = () => {
+    if (points.length > 0) {
+      setUndoStack((prev) => [...prev, points]);
+      setRedoStack([]);
+      setIsDirty(true);
+    }
     setPoints([]);
     setSelectedIndex(null);
     setHoverIndex(null);
   };
 
-  // Quick presets for common road CCTV false alarm zones
+  // Presets
   const applyPreset = (presetType: "overhead" | "left_sidewalk" | "right_shoulder" | "center_median") => {
+    setUndoStack((prev) => [...prev, points]);
+    setRedoStack([]);
+    setIsDirty(true);
+
     switch (presetType) {
       case "overhead":
-        // Top 25% overhead sign / gantry
         setPoints([
           [0, 0],
           [CANVAS_WIDTH, 0],
@@ -338,7 +379,6 @@ export const CamerasView: React.FC = () => {
         ]);
         break;
       case "left_sidewalk":
-        // Left peripheral sidewalk / walkway
         setPoints([
           [0, 0],
           [Math.round(CANVAS_WIDTH * 0.22), 0],
@@ -347,7 +387,6 @@ export const CamerasView: React.FC = () => {
         ]);
         break;
       case "right_shoulder":
-        // Right shoulder / parking lane
         setPoints([
           [Math.round(CANVAS_WIDTH * 0.78), 0],
           [CANVAS_WIDTH, 0],
@@ -356,7 +395,6 @@ export const CamerasView: React.FC = () => {
         ]);
         break;
       case "center_median":
-        // Central concrete divider / barrier
         setPoints([
           [Math.round(CANVAS_WIDTH * 0.44), Math.round(CANVAS_HEIGHT * 0.40)],
           [Math.round(CANVAS_WIDTH * 0.56), Math.round(CANVAS_HEIGHT * 0.40)],
@@ -371,7 +409,6 @@ export const CamerasView: React.FC = () => {
   const handleSaveRegion = async () => {
     if (!selectedCam) return;
     try {
-      // Normalize canvas coordinates to floats [0.0000 .. 1.0000]
       const normalizedCoordinates = points.map(([x, y]) => [
         Number((x / CANVAS_WIDTH).toFixed(4)),
         Number((y / CANVAS_HEIGHT).toFixed(4)),
@@ -383,6 +420,7 @@ export const CamerasView: React.FC = () => {
 
       setSelectedCam(updated);
       setCameras((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+      setIsDirty(false);
       setSaveStatus("Saved & normalized to [0..1]!");
       setTimeout(() => setSaveStatus(null), 3000);
     } catch (err) {
@@ -392,18 +430,18 @@ export const CamerasView: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 relative">
       {/* Header */}
       <GlassCard className="p-4 flex items-center justify-between" glowColor="cyan">
         <div>
           <div className="flex items-center gap-2">
             <Camera className="w-5 h-5 text-cyan-400" />
-            <h2 className="text-sm font-extrabold uppercase tracking-wide text-slate-100">
+            <h2 className="text-sm font-extrabold font-display uppercase tracking-wider text-slate-100">
               CCTV Camera Inventory & Interactive ROI Editor
             </h2>
           </div>
-          <p className="text-[11px] text-slate-400 mt-0.5">
-            Draw, edit, and drag polygon vertices on frame canvas. Coordinates are normalized to survive any resolution change.
+          <p className="text-[11px] text-slate-400 mt-0.5 font-sans">
+            Draw, edit, and drag polygon vertices on frame canvas. Coordinates are normalized to survive resolution changes.
           </p>
         </div>
       </GlassCard>
@@ -411,7 +449,7 @@ export const CamerasView: React.FC = () => {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
         {/* Left: Camera List */}
         <div className="space-y-3">
-          <div className="text-xs font-bold uppercase tracking-wider text-slate-300">
+          <div className="text-xs font-bold uppercase tracking-wider text-slate-300 font-display">
             Registered Cameras ({cameras.length})
           </div>
 
@@ -430,8 +468,8 @@ export const CamerasView: React.FC = () => {
                 onClick={() => handleSelectCamera(cam)}
                 className={`p-3.5 rounded-xl border cursor-pointer transition flex items-start justify-between ${
                   isSelected
-                    ? "bg-slate-800/90 border-emerald-500 shadow-lg ring-1 ring-emerald-500"
-                    : "bg-slate-900/60 border-slate-800 hover:border-slate-700 hover:bg-slate-850"
+                    ? "bg-cyan-950/30 border-cyan-400/80 shadow-lg ring-1 ring-cyan-400/50"
+                    : "bg-surface/60 border-[var(--border-subtle)] hover:border-slate-700 hover:bg-slate-850"
                 }`}
               >
                 <div className="space-y-1">
@@ -446,7 +484,7 @@ export const CamerasView: React.FC = () => {
                   <div className="text-[11px] text-slate-400 font-mono">
                     ID: {cam.id} • Source: {cam.source}
                   </div>
-                  {cam.notes && <p className="text-[11px] text-slate-500">{cam.notes}</p>}
+                  {cam.notes && <p className="text-[11px] text-slate-500 font-sans">{cam.notes}</p>}
                 </div>
 
                 <div className="flex flex-col items-end gap-1">
@@ -470,44 +508,59 @@ export const CamerasView: React.FC = () => {
             {/* Top Editor Toolbar */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
               <div>
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200 flex items-center gap-2">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200 flex items-center gap-2 font-display">
                   <span>Interactive ROI Polygon Editor:</span>
-                  <span className="text-emerald-400">{selectedCam?.name}</span>
+                  <span className="text-cyan-400">{selectedCam?.name}</span>
                 </h3>
-                <p className="text-[11px] text-slate-400">
+                <p className="text-[11px] text-slate-400 font-sans">
                   Left-click to add/drag vertices • Right-click on vertex to delete
                 </p>
               </div>
 
-              {/* Mode Toggle */}
-              <div className="flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800">
+              {/* Mode Toggle & Snap Button */}
+              <div className="flex items-center gap-2">
                 <button
-                  onClick={() => setMode("ignore")}
-                  className={`flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold transition ${
-                    mode === "ignore"
-                      ? "bg-rose-600 text-white shadow"
-                      : "text-slate-400 hover:text-slate-200"
+                  onClick={() => setSnapToEdge(!snapToEdge)}
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-mono transition ${
+                    snapToEdge
+                      ? "bg-cyan-950 text-cyan-300 border-cyan-700 font-bold"
+                      : "bg-slate-900 text-slate-400 border-slate-800"
                   }`}
+                  title="Snap vertices within 14px of canvas edge"
                 >
-                  <ShieldAlert className="w-3.5 h-3.5" />
-                  <span>Ignore Region</span>
+                  <Magnet className="w-3.5 h-3.5" />
+                  <span>Snap: {snapToEdge ? "ON" : "OFF"}</span>
                 </button>
-                <button
-                  onClick={() => setMode("detection")}
-                  className={`flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold transition ${
-                    mode === "detection"
-                      ? "bg-emerald-600 text-white shadow"
-                      : "text-slate-400 hover:text-slate-200"
-                  }`}
-                >
-                  <Crosshair className="w-3.5 h-3.5" />
-                  <span>Detection Zone</span>
-                </button>
+
+                <div className="flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800">
+                  <button
+                    onClick={() => setMode("ignore")}
+                    className={`flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold transition ${
+                      mode === "ignore"
+                        ? "bg-rose-600 text-white shadow"
+                        : "text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    <ShieldAlert className="w-3.5 h-3.5" />
+                    <span>Ignore Region</span>
+                  </button>
+                  <button
+                    onClick={() => setMode("detection")}
+                    className={`flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold transition ${
+                      mode === "detection"
+                        ? "bg-emerald-600 text-white shadow"
+                        : "text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    <Crosshair className="w-3.5 h-3.5" />
+                    <span>Detection Zone</span>
+                  </button>
+                </div>
               </div>
             </div>
 
             {/* Canvas Viewport */}
-            <div className="relative aspect-video bg-black rounded-xl overflow-hidden border border-slate-800 flex items-center justify-center select-none">
+            <div className="relative aspect-video bg-black rounded-xl overflow-hidden border border-slate-800 flex items-center justify-center select-none shadow-2xl">
               <canvas
                 ref={canvasRef}
                 width={CANVAS_WIDTH}
@@ -549,71 +602,89 @@ export const CamerasView: React.FC = () => {
                 <span className="text-[11px] font-mono text-slate-500 mr-1">Presets:</span>
                 <button
                   onClick={() => applyPreset("overhead")}
-                  className="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] rounded font-medium transition"
+                  className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] rounded-lg font-medium transition"
                 >
                   Overhead Sign
                 </button>
                 <button
                   onClick={() => applyPreset("left_sidewalk")}
-                  className="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] rounded font-medium transition"
+                  className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] rounded-lg font-medium transition"
                 >
                   Left Sidewalk
                 </button>
                 <button
                   onClick={() => applyPreset("right_shoulder")}
-                  className="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] rounded font-medium transition"
+                  className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] rounded-lg font-medium transition"
                 >
                   Right Shoulder
                 </button>
                 <button
                   onClick={() => applyPreset("center_median")}
-                  className="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] rounded font-medium transition"
+                  className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] rounded-lg font-medium transition"
                 >
                   Median Barrier
                 </button>
               </div>
 
-              <div className="flex items-center gap-2">
-                <button
+              <div className="flex items-center gap-1.5">
+                <Button
+                  variant="secondary"
+                  size="sm"
                   onClick={handleUndo}
-                  disabled={points.length === 0}
-                  className="flex items-center gap-1 px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold rounded-lg disabled:opacity-40 transition"
-                  title="Undo last vertex"
+                  disabled={points.length === 0 && undoStack.length === 0}
+                  title="Undo last vertex edit"
                 >
                   <Undo2 className="w-3.5 h-3.5" />
                   <span>Undo</span>
-                </button>
+                </Button>
+
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={handleRedo}
+                  disabled={redoStack.length === 0}
+                  title="Redo vertex edit"
+                >
+                  <Redo2 className="w-3.5 h-3.5" />
+                  <span>Redo</span>
+                </Button>
+
                 {selectedIndex !== null && (
-                  <button
+                  <Button
+                    variant="danger"
+                    size="sm"
                     onClick={() => deleteVertex(selectedIndex)}
-                    className="flex items-center gap-1 px-2.5 py-1 bg-rose-950/80 border border-rose-800 hover:bg-rose-900 text-rose-300 text-xs font-semibold rounded-lg transition"
                     title="Delete selected vertex"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
-                    <span>Delete P{selectedIndex + 1}</span>
-                  </button>
+                    <span>Del P{selectedIndex + 1}</span>
+                  </Button>
                 )}
-                <button
+
+                <Button
+                  variant="secondary"
+                  size="sm"
                   onClick={handleClear}
                   disabled={points.length === 0}
-                  className="flex items-center gap-1 px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold rounded-lg disabled:opacity-40 transition"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   <span>Clear</span>
-                </button>
-                <button
+                </Button>
+
+                <Button
+                  variant="primary"
+                  size="sm"
                   onClick={handleSaveRegion}
                   disabled={points.length > 0 && points.length < 3}
-                  className="flex items-center gap-1.5 px-4 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-lg shadow-md disabled:opacity-50 transition"
                 >
                   <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>Save Normalized Polygon</span>
-                </button>
+                  <span>Save ROI</span>
+                </Button>
               </div>
             </div>
 
             {saveStatus && (
-              <div className="p-2 bg-emerald-950/70 border border-emerald-800 text-emerald-300 text-xs rounded-lg flex items-center gap-2 animate-in fade-in">
+              <div className="p-2 bg-emerald-950/70 border border-emerald-800 text-emerald-300 text-xs rounded-lg flex items-center gap-2 animate-fade-in font-mono">
                 <CheckCircle2 className="w-4 h-4 text-emerald-400" />
                 <span>{saveStatus}</span>
               </div>
@@ -621,9 +692,9 @@ export const CamerasView: React.FC = () => {
 
             {/* Normalized Coordinates Inspector Table */}
             {points.length > 0 && (
-              <div className="bg-slate-950 p-2.5 rounded-xl border border-slate-800 space-y-1.5">
+              <div className="bg-slate-950 p-3 rounded-xl border border-slate-800 space-y-1.5">
                 <div className="flex justify-between items-center text-[10px] font-mono uppercase text-slate-400">
-                  <span>Polygon Vertex List (Canvas & Normalized Coordinates)</span>
+                  <span>Polygon Vertex Table (Pixel & Normalized Coordinates)</span>
                   <span>Normalized: [0.0000, 1.0000]</span>
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -635,14 +706,14 @@ export const CamerasView: React.FC = () => {
                       <div
                         key={i}
                         onClick={() => setSelectedIndex(i)}
-                        className={`p-1.5 rounded border text-[11px] font-mono cursor-pointer flex items-center justify-between transition ${
+                        className={`p-2 rounded-lg border text-[11px] font-mono cursor-pointer flex items-center justify-between transition ${
                           isSelected
-                            ? "bg-blue-950/80 border-blue-500 text-blue-200"
+                            ? "bg-cyan-950/80 border-cyan-500 text-cyan-200"
                             : "bg-slate-900 border-slate-800 text-slate-400 hover:border-slate-700"
                         }`}
                       >
                         <span className="font-bold text-slate-300">P{i + 1}:</span>
-                        <span>
+                        <span className="tabular-nums">
                           [{normX}, {normY}]
                         </span>
                         <button
@@ -666,7 +737,7 @@ export const CamerasView: React.FC = () => {
           {selectedCam && (
             <GlassCard className="p-4 space-y-3" glowColor="cyan">
               <div className="flex items-center justify-between">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200 flex items-center gap-1.5">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200 flex items-center gap-1.5 font-display">
                   <MapPin className="w-4 h-4 text-emerald-400" />
                   <span>Geospatial Placement & Heading ({selectedCam.name})</span>
                 </h3>
@@ -681,6 +752,37 @@ export const CamerasView: React.FC = () => {
           )}
         </div>
       </div>
+
+      {/* Sticky Unsaved Changes Bar */}
+      {isDirty && (
+        <div className="fixed bottom-12 left-1/2 -translate-x-1/2 z-50 bg-slate-950/95 border border-cyan-500/50 px-5 py-3 rounded-2xl shadow-2xl flex items-center gap-4 animate-fade-in backdrop-blur-xl">
+          <div className="text-xs font-mono text-slate-200">
+            Unsaved ROI modifications for <span className="text-cyan-400 font-bold">{selectedCam?.name}</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                if (selectedCam) {
+                  setPoints(parseIncomingPoints(selectedCam.ignore_region as any || []));
+                  setIsDirty(false);
+                }
+              }}
+            >
+              Discard
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={handleSaveRegion}
+              disabled={points.length > 0 && points.length < 3}
+            >
+              Save Changes
+            </Button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

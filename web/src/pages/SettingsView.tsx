@@ -4,9 +4,9 @@ import { SystemStatusResponse, NotificationSettingsResponse } from "../api/types
 import { SettingsSidebar } from "../components/SettingsSidebar";
 import { useSessionStore } from "../store/useSessionStore";
 import { GlassCard } from "../components/ui/GlassCard";
-import { GlowButton } from "../components/ui/GlowButton";
 import { SectionHeader } from "../components/ui/SectionHeader";
 import { StatusPill } from "../components/ui/StatusPill";
+import { Button } from "../components/ui";
 import {
   Settings,
   Key,
@@ -501,17 +501,17 @@ export const SettingsView: React.FC = () => {
                 <input
                   type="password"
                   placeholder="Enter API Bearer Token..."
-                  value={apiToken}
+                  value={apiToken || ""}
                   onChange={(e) => setApiToken(e.target.value)}
-                  className="flex-1 bg-slate-800/80 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500"
+                  className="flex-1 bg-slate-800/80 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500 font-mono"
                 />
-                <GlowButton
+                <Button
                   onClick={handleSaveToken}
                   variant="primary"
-                  className="px-4 py-2 font-bold text-xs"
+                  size="sm"
                 >
-                  Save
-                </GlowButton>
+                  Save Token
+                </Button>
               </div>
 
               {tokenSaved && (
