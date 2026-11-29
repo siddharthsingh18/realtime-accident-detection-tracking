@@ -18,7 +18,7 @@ inference:
 
 # YOLO Models Configuration
 models:
-  # Custom-trained model for Road Accident Detection (YOLOv8s architecture)
+  # Custom-trained road-accident detector; confirm architecture from checkpoint metadata.
   accident:
     weights: "models/accident_yolo11s.pt"  # Path to accident weights (falls back to yolo11s.pt)
     conf_threshold: 0.40                  # Minimum confidence cutoff for accident detection

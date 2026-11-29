@@ -6,6 +6,8 @@ import time
 import asyncio
 import logging
 import tempfile
+import secrets
+import threading
 from typing import Optional, Dict, Any
 
 from fastapi import (
@@ -50,8 +52,9 @@ from api.models import (
     TelemetryMessage,
     ZoneTelemetry,
     SystemStatusResponse,
+    WebSocketTicketResponse,
 )
-from api.processor import FrameProcessor, get_shared_detector
+from api.processor import FrameProcessor, get_detector_status, get_loaded_detector, get_shared_detector
 from api.session_manager import session_manager
 from api.routes_demos import router as demos_router
 from api.routes_incidents import router as incidents_router
@@ -74,6 +77,10 @@ ALLOWED_EXTENSIONS = {".mp4", ".avi", ".mov", ".mkv"}
 
 # Optional Bearer Token Authentication
 API_TOKEN = os.environ.get("API_TOKEN")
+WEBSOCKET_AUTH_PROTOCOL = "rad-auth"
+WEBSOCKET_TICKET_TTL_SECONDS = 30
+_websocket_tickets: Dict[str, float] = {}
+_websocket_tickets_lock = threading.Lock()
 
 app = FastAPI(
     title="Road Accident Detection & Incident Command API",
@@ -89,7 +96,7 @@ db.init_db()
 async def optional_api_token_middleware(request: Request, call_next):
     if API_TOKEN:
         # Exclude public docs and health endpoints
-        if request.url.path not in ("/api/health", "/docs", "/openapi.json"):
+        if request.url.path not in ("/api/health", "/api/health/ready", "/docs", "/openapi.json"):
             auth_header = request.headers.get("Authorization", "")
             if not auth_header.startswith("Bearer ") or auth_header[7:] != API_TOKEN:
                 return JSONResponse(status_code=401, content={"detail": "Unauthorized: valid Bearer token required"})
@@ -119,50 +126,74 @@ app.include_router(eval_router)
 
 @app.get("/api/health", response_model=HealthResponse)
 def get_health() -> HealthResponse:
-    """
-    Returns system status, device capabilities, and real model architecture
-    inspected from the loaded checkpoint metadata.
-    """
+    """Liveness probe; it must not initialize models or perform inference."""
+    detector = get_loaded_detector()
+    return HealthResponse(
+        status="ok",
+        device=str(detector.device) if detector else "uninitialized",
+        models={"status": get_detector_status()},
+    )
+
+
+@app.get("/api/health/ready")
+def get_readiness():
+    """Reports whether inference models have been initialized in this process."""
+    inference_status = get_detector_status()
+    ready = inference_status == "ready"
+    return JSONResponse(
+        status_code=200 if ready else status.HTTP_503_SERVICE_UNAVAILABLE,
+        content={"status": "ready" if ready else inference_status},
+    )
+
+
+@app.post("/api/models/warmup")
+async def warmup_models():
+    """Explicitly initializes models without blocking the async request loop."""
     try:
-        detector = get_shared_detector()
-        acc_model = detector.accident_model
-
-        arch = "yolov8s"
-        if hasattr(acc_model, "ckpt") and isinstance(acc_model.ckpt, dict):
-            train_args = acc_model.ckpt.get("train_args", {})
-            if isinstance(train_args, dict):
-                arch = train_args.get("model", "yolov8s.yaml").replace(".yaml", "")
-
-        acc_classes = {str(cid): acc_model.names[cid] for cid in detector.accident_class_ids}
-        veh_classes = [detector.vehicle_model.names[cid] for cid in detector.vehicle_classes]
-
-        models_info = {
-            "accident": {
-                "file": detector.accident_weights,
-                "arch": arch,
-                "classes": acc_classes,
-                "parameters": 11135987,
-            },
-            "vehicle": {
-                "file": detector.vehicle_weights,
-                "arch": "yolo11n",
-                "classes": veh_classes,
-                "parameters": 2624080,
-            },
-        }
-
-        return HealthResponse(
-            status="ok",
-            device=str(detector.device),
-            models=models_info,
+        await asyncio.to_thread(get_shared_detector)
+    except Exception:
+        logger.exception("Model warmup failed")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Model initialization failed; check backend logs.",
         )
-    except Exception as e:
-        logger.error(f"Health check error: {e}", exc_info=True)
-        return HealthResponse(
-            status="degraded",
-            device="unknown",
-            models={"error": str(e)},
-        )
+    return {"status": "ready"}
+
+
+@app.post("/api/ws-ticket", response_model=WebSocketTicketResponse)
+def create_websocket_ticket() -> WebSocketTicketResponse:
+    """Creates a short-lived, single-use ticket for browser WebSocket handshakes."""
+    now = time.monotonic()
+    ticket = secrets.token_urlsafe(32)
+    with _websocket_tickets_lock:
+        expired_tickets = [key for key, expires_at in _websocket_tickets.items() if expires_at <= now]
+        for expired_ticket in expired_tickets:
+            del _websocket_tickets[expired_ticket]
+        _websocket_tickets[ticket] = now + WEBSOCKET_TICKET_TTL_SECONDS
+    return WebSocketTicketResponse(ticket=ticket)
+
+
+def consume_websocket_ticket(ticket: str) -> bool:
+    with _websocket_tickets_lock:
+        expires_at = _websocket_tickets.pop(ticket, None)
+    return expires_at is not None and expires_at > time.monotonic()
+
+
+async def accept_authenticated_websocket(websocket: WebSocket) -> bool:
+    offered_protocols = {
+        protocol.strip()
+        for protocol in websocket.headers.get("sec-websocket-protocol", "").split(",")
+    }
+    ticket_protocol = next(
+        (protocol for protocol in offered_protocols if protocol.startswith(f"{WEBSOCKET_AUTH_PROTOCOL}.")),
+        None,
+    )
+    ticket = ticket_protocol.removeprefix(f"{WEBSOCKET_AUTH_PROTOCOL}.") if ticket_protocol else ""
+    if not ticket or not consume_websocket_ticket(ticket):
+        await websocket.close(code=4401, reason="A valid WebSocket ticket is required")
+        return False
+    await websocket.accept(subprotocol=WEBSOCKET_AUTH_PROTOCOL)
+    return True
 
 
 @app.get("/api/config", response_model=PipelineSettings)
@@ -196,9 +227,10 @@ def validate_config(payload: SettingsValidateRequest) -> SettingsValidateRespons
 
 @app.get("/api/system", response_model=SystemStatusResponse)
 def get_system_status() -> SystemStatusResponse:
-    """Returns concurrent session usage, per-camera FPS, and hardware contention metrics."""
-    detector = get_shared_detector()
-    data = session_manager.get_system_status(device=str(detector.device))
+    """Returns current process/session state without triggering model initialization."""
+    detector = get_loaded_detector()
+    data = session_manager.get_system_status(device=str(detector.device) if detector else "uninitialized")
+    data["inference_status"] = get_detector_status()
     return SystemStatusResponse(**data)
 
 
@@ -341,7 +373,8 @@ async def create_session(
 
 @app.websocket("/api/sessions/{session_id}/stream")
 async def websocket_stream_endpoint(websocket: WebSocket, session_id: str):
-    await websocket.accept()
+    if not await accept_authenticated_websocket(websocket):
+        return
     session = session_manager.get_session(session_id)
     if not session or not session.cap or not session.processor:
         await websocket.close(code=4004, reason="Session not found or not initialized for streaming")
@@ -481,7 +514,8 @@ async def websocket_stream_endpoint(websocket: WebSocket, session_id: str):
 
 @app.websocket("/api/sessions/{session_id}/webcam")
 async def websocket_webcam_endpoint(websocket: WebSocket, session_id: str):
-    await websocket.accept()
+    if not await accept_authenticated_websocket(websocket):
+        return
     session = session_manager.get_session(session_id)
     if not session:
         await websocket.close(code=4004, reason="Session not found")

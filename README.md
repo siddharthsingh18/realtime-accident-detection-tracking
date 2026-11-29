@@ -6,7 +6,7 @@
 
 <br>
 
-[![Python](https://img.shields.io/badge/Python-3.9%2B-blue.svg)](https://www.python.org/)
+[![Python](https://img.shields.io/badge/Python-3.14%2B-blue.svg)](https://www.python.org/)
 [![YOLO](https://img.shields.io/badge/YOLO-Ultralytics-00FFFF.svg)](https://github.com/ultralytics/ultralytics)
 [![OpenCV](https://img.shields.io/badge/OpenCV-Computer%20Vision-red.svg)](https://opencv.org/)
 [![BoT-SORT](https://img.shields.io/badge/Tracker-BoT--SORT-orange.svg)](https://github.com/NirAharon/BoT-SORT)
@@ -32,7 +32,7 @@ An intelligent, real-time traffic monitoring and incident surveillance system bu
 
 ## Key Capabilities
 
-- **Dual Deep Learning Inference**: Concurrent execution of YOLO11n for road transport object detection and custom YOLOv8s accident detection.
+- **Dual Deep Learning Inference**: Concurrent execution of YOLO11n for road transport object detection and custom accident detection. The accident model architecture is reported only when checkpoint metadata identifies it.
 - **Persistent Vehicle Tracking**: BoT-SORT multi-object tracking assigning stable track IDs with velocity estimation, motion trails, and optional ReID.
 - **Ground-Plane Kinematic Collision Gating**: Perspective homography calibration translating pixel bounding boxes into real-world coordinates ($m$, $m/s$, $km/h$), tracking pairwise closing speed, Time-to-Collision ($TTC = d / v_{\text{closing}}$), peak deceleration ($m/s^2$), and speed drop before vs. after contact.
 - **Queued Traffic Suppression Rule**: Prevents false alarms when bumper-to-bumper vehicles in slow-moving traffic overlap without kinematic crash signatures.
@@ -111,7 +111,7 @@ realtime-accident-detection-tracking/
 │   └── vite.config.ts
 │
 ├── models/              # Model weights directory
-│   ├── accident_yolo11s.pt # Custom accident weights (YOLOv8s architecture)
+│   ├── accident_yolo11s.pt # Custom accident weights (architecture must be confirmed from checkpoint metadata)
 │   └── yolo11n.pt       # Pretrained COCO vehicle detection weights
 │
 ├── src/                 # Core modular computer vision engine
@@ -318,6 +318,8 @@ To maintain high responsiveness during concurrent multi-camera live streaming, t
 
 ## Quick Start
 
+The package metadata declares Python **3.14 or newer**. The project has not been validated against earlier Python versions; verify the model-runtime dependencies on the target OS and accelerator before deployment.
+
 ### 1. Clone & Set Up Environment
 
 ```bash
@@ -332,11 +334,21 @@ source .venv/bin/activate  # On Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
+### Backend operation and deployment boundaries
+
+- Set `API_TOKEN` to a long, unique value outside local development. It protects HTTP endpoints, including the alert stream and WebSocket-ticket endpoint. WebSocket connections use short-lived, single-use tickets issued with the authenticated HTTP token; do not put bearer tokens in URLs.
+- Set `CORS_ORIGINS` to the exact trusted frontend origins. The local-development defaults are not a production allowlist. Terminate TLS at a trusted reverse proxy and restrict direct access to the API service.
+- `/api/health` is a lightweight liveness check. `/api/health/ready` reports whether model initialization has completed. Use **Initialize models** in Settings (or `POST /api/models/warmup`) during deployment warmup; status polling itself does not load models.
+- Session state, the four-session concurrency limit, and WebSocket tickets are process-local. Run one API worker per instance; multiple Uvicorn workers do not share sessions or capacity. Horizontal scaling requires shared session/ticket state and coordinated inference capacity.
+- Evidence files and incident records are deployment data. Choose and document access controls, retention, backup, and deletion policies for the deployment; this repository does not enforce a universal retention period.
+
+The current checked-in evaluation report is a **two-clip smoke test** (one crash and one normal clip), not evidence of production accuracy or reliability. Its source clips are not included in this checkout, so the report is not reproducible from the repository alone. Use an authorized, larger, representative, independently held-out dataset and report false alerts per camera-hour and detection delay before making operational claims. Do not tune against the held-out split.
+
 ### 2. Launch FastAPI Backend & React Console
 
 **Terminal 1 — FastAPI Backend**:
 ```bash
-uvicorn api.main:app --host 0.0.0.0 --port 8080 --reload
+uvicorn api.main:app --env-file .env --host 0.0.0.0 --port 8080 --reload
 ```
 
 **Terminal 2 — React 18 + Vite Frontend**:

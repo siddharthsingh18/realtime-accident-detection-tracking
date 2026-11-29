@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState, useCallback } from "react";
 import { useSessionStore } from "../store/useSessionStore";
 import { useShallow } from "zustand/react/shallow";
 import { Camera, AlertCircle } from "lucide-react";
+import { api } from "../api/client";
 
 interface Props {
   onWebcamReady?: (videoEl: HTMLVideoElement) => void;
@@ -86,58 +87,68 @@ export const WebcamPanel: React.FC<Props> = () => {
       return;
     }
 
+    let cancelled = false;
     const wsProto = window.location.protocol === "https:" ? "wss:" : "ws:";
     const host = import.meta.env.VITE_WS_URL || `${wsProto}//${window.location.hostname}:8080`;
     const wsUrl = `${host}/api/sessions/${sessionId}/webcam`;
+    let ws: WebSocket | null = null;
 
-    const ws = new WebSocket(wsUrl);
-    ws.binaryType = "arraybuffer";
-    webcamWsRef.current = ws;
+    void api.createWebSocketTicket().then(({ ticket }) => {
+      if (cancelled) return;
+      ws = new WebSocket(wsUrl, ["rad-auth", `rad-auth.${ticket}`]);
+      ws.binaryType = "arraybuffer";
+      webcamWsRef.current = ws;
 
-    const captureCanvas = document.createElement("canvas");
-    const captureCtx = captureCanvas.getContext("2d");
+      const captureCanvas = document.createElement("canvas");
+      const captureCtx = captureCanvas.getContext("2d");
 
-    ws.onopen = () => {
-      // Capture loop at ~12 FPS (~83ms)
-      captureTimerRef.current = setInterval(() => {
-        const video = videoRef.current;
-        if (!video || video.readyState < 2 || !captureCtx) return;
+      ws.onopen = () => {
+        captureTimerRef.current = setInterval(() => {
+          const video = videoRef.current;
+          if (!video || video.readyState < 2 || !captureCtx) return;
 
-        // Downscale to max width 960px preserving aspect ratio
-        const srcW = video.videoWidth || 640;
-        const srcH = video.videoHeight || 480;
-        const maxW = 960;
-        const scale = srcW > maxW ? maxW / srcW : 1.0;
-        const targetW = Math.round(srcW * scale);
-        const targetH = Math.round(srcH * scale);
+          const srcW = video.videoWidth || 640;
+          const srcH = video.videoHeight || 480;
+          const maxW = 960;
+          const scale = srcW > maxW ? maxW / srcW : 1.0;
+          const targetW = Math.round(srcW * scale);
+          const targetH = Math.round(srcH * scale);
 
-        if (captureCanvas.width !== targetW || captureCanvas.height !== targetH) {
-          captureCanvas.width = targetW;
-          captureCanvas.height = targetH;
-        }
+          if (captureCanvas.width !== targetW || captureCanvas.height !== targetH) {
+            captureCanvas.width = targetW;
+            captureCanvas.height = targetH;
+          }
 
-        captureCtx.drawImage(video, 0, 0, targetW, targetH);
-        captureCanvas.toBlob(
-          (blob) => {
-            if (blob && ws.readyState === WebSocket.OPEN) {
-              blob.arrayBuffer().then((buf) => {
-                ws.send(buf);
-              });
-            }
-          },
-          "image/jpeg",
-          0.7
-        );
-      }, 83);
-    };
+          captureCtx.drawImage(video, 0, 0, targetW, targetH);
+          captureCanvas.toBlob(
+            (blob) => {
+              if (blob && ws?.readyState === WebSocket.OPEN) {
+                blob.arrayBuffer().then((buf) => {
+                  ws?.send(buf);
+                });
+              }
+            },
+            "image/jpeg",
+            0.7
+          );
+        }, 83);
+      };
+    }).catch((error: unknown) => {
+      if (!cancelled) {
+        setErrorMsg(error instanceof Error ? error.message : "Could not authorize the webcam stream.");
+      }
+    });
 
     return () => {
+      cancelled = true;
       if (captureTimerRef.current) {
         clearInterval(captureTimerRef.current as number);
         captureTimerRef.current = null;
       }
-      if (webcamWsRef.current) {
-        webcamWsRef.current.close();
+      if (ws) {
+        ws.close();
+      }
+      if (webcamWsRef.current === ws) {
         webcamWsRef.current = null;
       }
     };

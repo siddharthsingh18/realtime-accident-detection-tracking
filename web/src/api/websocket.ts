@@ -1,8 +1,10 @@
 import { TelemetryMessage, TelemetryMessageSchema, PipelineSettings } from "./types";
+import { API_TOKEN_CHANGED_EVENT, api } from "./client";
 
 export type TelemetryCallback = (telemetry: TelemetryMessage) => void;
 export type FrameCallback = (frameData: Blob) => void;
 export type StatusCallback = (status: "connecting" | "connected" | "disconnected" | "reconnecting" | "error", details?: string) => void;
+const WEBSOCKET_AUTH_PROTOCOL = "rad-auth";
 
 export function isValidStructuralTelemetry(data: any): boolean {
   return (
@@ -26,6 +28,21 @@ export class StreamWebSocket {
   private reconnectTimer: NodeJS.Timeout | number | null = null;
   private isIntentionallyClosed = false;
   private hasValidatedHandshake = false;
+  private isOpening = false;
+  private readonly handleTokenChanged = () => {
+    if (
+      this.isIntentionallyClosed ||
+      this.isOpening ||
+      (this.ws && this.ws.readyState !== WebSocket.CLOSED)
+    ) return;
+    this.reconnectAttempts = 0;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer as number);
+      this.reconnectTimer = null;
+    }
+    this.onStatus("connecting");
+    void this.openSocket();
+  };
 
   constructor(
     sessionId: string,
@@ -41,14 +58,26 @@ export class StreamWebSocket {
     this.onTelemetry = callbacks.onTelemetry;
     this.onFrame = callbacks.onFrame;
     this.onStatus = callbacks.onStatus;
+    window.addEventListener(API_TOKEN_CHANGED_EVENT, this.handleTokenChanged);
   }
 
   public connect() {
     this.isIntentionallyClosed = false;
+    window.addEventListener(API_TOKEN_CHANGED_EVENT, this.handleTokenChanged);
     this.onStatus("connecting");
+    void this.openSocket();
+  }
 
+  private async openSocket() {
+    if (this.isOpening || this.isIntentionallyClosed) return;
+    this.isOpening = true;
     try {
-      this.ws = new WebSocket(this.url);
+      const { ticket } = await api.createWebSocketTicket();
+      if (this.isIntentionallyClosed) return;
+      this.ws = new WebSocket(this.url, [
+        WEBSOCKET_AUTH_PROTOCOL,
+        `${WEBSOCKET_AUTH_PROTOCOL}.${ticket}`,
+      ]);
       this.ws.binaryType = "blob";
 
       this.ws.onopen = () => {
@@ -115,21 +144,29 @@ export class StreamWebSocket {
           return;
         }
 
-        if (this.reconnectAttempts < this.maxReconnectAttempts) {
-          const delay = Math.min(1000 * Math.pow(2, this.reconnectAttempts), 8000);
-          this.reconnectAttempts++;
-          this.onStatus("reconnecting", `Reconnecting (attempt ${this.reconnectAttempts}/${this.maxReconnectAttempts})...`);
-          this.reconnectTimer = setTimeout(() => {
-            this.connect();
-          }, delay);
-        } else {
-          this.onStatus("error", "WebSocket connection lost after retries");
-        }
+        this.scheduleReconnect("WebSocket connection lost");
       };
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      this.onStatus("error", `Failed to initialize WebSocket: ${msg}`);
+    } catch {
+      if (!this.isIntentionallyClosed) {
+        this.scheduleReconnect("Could not authorize the WebSocket connection");
+      }
+    } finally {
+      this.isOpening = false;
     }
+  }
+
+  private scheduleReconnect(reason: string) {
+    if (this.reconnectAttempts >= this.maxReconnectAttempts) {
+      this.onStatus("error", `${reason} after retries`);
+      return;
+    }
+
+    const delay = Math.min(1000 * Math.pow(2, this.reconnectAttempts), 8000);
+    this.reconnectAttempts++;
+    this.onStatus("reconnecting", `Reconnecting (attempt ${this.reconnectAttempts}/${this.maxReconnectAttempts})...`);
+    this.reconnectTimer = setTimeout(() => {
+      if (!this.isIntentionallyClosed) void this.openSocket();
+    }, delay);
   }
 
   public send(msg: object) {
@@ -156,6 +193,7 @@ export class StreamWebSocket {
 
   public close() {
     this.isIntentionallyClosed = true;
+    window.removeEventListener(API_TOKEN_CHANGED_EVENT, this.handleTokenChanged);
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer as number);
       this.reconnectTimer = null;
@@ -166,4 +204,3 @@ export class StreamWebSocket {
     }
   }
 }
-

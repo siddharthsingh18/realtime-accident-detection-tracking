@@ -562,7 +562,7 @@ export const IncidentDetail: React.FC = () => {
               </div>
               <div className="flex justify-between py-1 border-b border-slate-800">
                 <span className="text-slate-500">Architecture:</span>
-                <span>{incident.model_info.accident_model || "YOLOv8s"}</span>
+                <span>{incident.model_info.accident_model || "Architecture unavailable"}</span>
               </div>
             </div>
           </GlassCard>

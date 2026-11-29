@@ -33,6 +33,9 @@ from api import db
 logger = logging.getLogger("TrafficMonitor.API.Processor")
 
 _detector_cache: Dict[str, DualDetector] = {}
+_detector_cache_lock = threading.Lock()
+_loaded_detector: Optional[DualDetector] = None
+_detector_initialization_failed = False
 _inference_lock = threading.Lock()
 
 
@@ -46,24 +49,55 @@ def get_shared_detector(
     sahi_merge_iou: float = 0.50,
     sahi_interval: int = 3,
 ) -> DualDetector:
-    dev_key = f"{device or 'auto'}_{backend.lower()}_{imgsz}_{sahi_enabled}"
-    if dev_key not in _detector_cache:
-        logger.info(f"Loading shared DualDetector for device: {device or 'auto'}, backend: {backend}, imgsz: {imgsz}, sahi: {sahi_enabled}")
-        accident_path = "models/accident_yolo11s.onnx" if backend.lower() == "onnx" and os.path.exists("models/accident_yolo11s.onnx") else "models/accident_yolo11s.pt"
-        vehicle_path = "models/yolo11n.onnx" if backend.lower() == "onnx" and os.path.exists("models/yolo11n.onnx") else "models/yolo11n.pt"
-        _detector_cache[dev_key] = DualDetector(
-            accident_weights=accident_path,
-            vehicle_weights=vehicle_path,
-            device=None if dev_key.startswith("auto") else device,
-            backend=backend,
-            imgsz=imgsz,
-            sahi_enabled=sahi_enabled,
-            sahi_slice_size=sahi_slice_size,
-            sahi_overlap_ratio=sahi_overlap_ratio,
-            sahi_merge_iou=sahi_merge_iou,
-            sahi_interval=sahi_interval,
-        )
-    return _detector_cache[dev_key]
+    global _loaded_detector, _detector_initialization_failed
+    dev_key = (
+        f"{device or 'auto'}_{backend.lower()}_{imgsz}_{sahi_enabled}_"
+        f"{sahi_slice_size}_{sahi_overlap_ratio}_{sahi_merge_iou}_{sahi_interval}"
+    )
+    with _detector_cache_lock:
+        if dev_key not in _detector_cache:
+            logger.info(
+                "Loading shared DualDetector for device: %s, backend: %s, imgsz: %s, sahi: %s",
+                device or "auto",
+                backend,
+                imgsz,
+                sahi_enabled,
+            )
+            accident_path = "models/accident_yolo11s.onnx" if backend.lower() == "onnx" and os.path.exists("models/accident_yolo11s.onnx") else "models/accident_yolo11s.pt"
+            vehicle_path = "models/yolo11n.onnx" if backend.lower() == "onnx" and os.path.exists("models/yolo11n.onnx") else "models/yolo11n.pt"
+            try:
+                _detector_cache[dev_key] = DualDetector(
+                    accident_weights=accident_path,
+                    vehicle_weights=vehicle_path,
+                    device=None if device in (None, "auto") else device,
+                    backend=backend,
+                    imgsz=imgsz,
+                    sahi_enabled=sahi_enabled,
+                    sahi_slice_size=sahi_slice_size,
+                    sahi_overlap_ratio=sahi_overlap_ratio,
+                    sahi_merge_iou=sahi_merge_iou,
+                    sahi_interval=sahi_interval,
+                )
+            except Exception:
+                _detector_initialization_failed = True
+                raise
+            _detector_initialization_failed = False
+        _loaded_detector = _detector_cache[dev_key]
+        return _loaded_detector
+
+
+def get_loaded_detector() -> Optional[DualDetector]:
+    return _loaded_detector
+
+
+def get_detector_status() -> str:
+    if _loaded_detector is not None:
+        return "ready"
+    if _detector_cache_lock.locked():
+        return "loading"
+    if _detector_initialization_failed:
+        return "failed"
+    return "not_initialized"
 
 
 class FrameProcessor:
@@ -437,7 +471,7 @@ class FrameProcessor:
                     # Insert into DB
                     now_iso = datetime.now(timezone.utc).isoformat()
                     model_meta = {
-                        "accident_model": "YOLOv8s (models/accident_yolo11s.pt)",
+                        "accident_model": "Custom accident detector (architecture unverified)",
                         "vehicle_model": "YOLO11n (models/yolo11n.pt)",
                         "tracker": "BoT-SORT",
                     }

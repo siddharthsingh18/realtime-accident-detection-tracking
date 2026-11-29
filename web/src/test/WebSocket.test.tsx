@@ -1,6 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { StreamWebSocket } from "../api/websocket";
 
+vi.mock("../api/client", () => ({
+  API_TOKEN_CHANGED_EVENT: "rad-api-token-changed",
+  api: {
+    createWebSocketTicket: vi.fn().mockResolvedValue({ ticket: "single-use-ticket" }),
+  },
+}));
+
 describe("StreamWebSocket Client", () => {
   let mockWsInstance: any;
   const originalWebSocket = global.WebSocket;
@@ -27,17 +34,31 @@ describe("StreamWebSocket Client", () => {
     global.WebSocket = originalWebSocket;
   });
 
-  it("parses valid JSON telemetry message and dispatches callback", () => {
+  const connectClient = async (callbacks: {
+    onTelemetry: ReturnType<typeof vi.fn>;
+    onFrame: ReturnType<typeof vi.fn>;
+    onStatus: ReturnType<typeof vi.fn>;
+  }) => {
+    const client = new StreamWebSocket("sess_123", callbacks);
+    client.connect();
+    await vi.waitFor(() => expect(global.WebSocket).toHaveBeenCalled());
+    return client;
+  };
+
+  it("uses an authorized ticket subprotocol and dispatches telemetry", async () => {
     const onTelemetry = vi.fn();
     const onFrame = vi.fn();
     const onStatus = vi.fn();
 
-    const client = new StreamWebSocket("sess_123", {
+    const client = await connectClient({
       onTelemetry,
       onFrame,
       onStatus,
     });
-    client.connect();
+    expect(global.WebSocket).toHaveBeenCalledWith(
+      expect.stringContaining("/api/sessions/sess_123/stream"),
+      ["rad-auth", "rad-auth.single-use-ticket"]
+    );
 
     // Trigger onopen
     mockWsInstance.onopen();
@@ -57,37 +78,37 @@ describe("StreamWebSocket Client", () => {
     mockWsInstance.onmessage({ data: JSON.stringify(sampleMsg) });
 
     expect(onTelemetry).toHaveBeenCalledWith(sampleMsg);
+    client.close();
   });
 
-  it("dispatches binary frame blob to onFrame callback", () => {
+  it("dispatches binary frame blob to onFrame callback", async () => {
     const onTelemetry = vi.fn();
     const onFrame = vi.fn();
     const onStatus = vi.fn();
 
-    const client = new StreamWebSocket("sess_123", {
+    const client = await connectClient({
       onTelemetry,
       onFrame,
       onStatus,
     });
-    client.connect();
 
     const dummyBlob = new Blob(["jpegdata"], { type: "image/jpeg" });
     mockWsInstance.onmessage({ data: dummyBlob });
 
     expect(onFrame).toHaveBeenCalledWith(dummyBlob);
+    client.close();
   });
 
-  it("handles abnormal disconnect by attempting exponential reconnect", () => {
+  it("handles abnormal disconnect by attempting exponential reconnect", async () => {
     const onTelemetry = vi.fn();
     const onFrame = vi.fn();
     const onStatus = vi.fn();
 
-    const client = new StreamWebSocket("sess_123", {
+    const client = await connectClient({
       onTelemetry,
       onFrame,
       onStatus,
     });
-    client.connect();
     mockWsInstance.onopen();
 
     // Abnormal close (code 1006)
@@ -96,22 +117,22 @@ describe("StreamWebSocket Client", () => {
 
     // Fast forward timer by 1000ms
     vi.advanceTimersByTime(1100);
+    await vi.waitFor(() => expect(global.WebSocket).toHaveBeenCalledTimes(2));
     expect(global.WebSocket).toHaveBeenCalledTimes(2);
 
     client.close();
   });
 
-  it("drops malformed message without crashing the stream handler", () => {
+  it("drops malformed message without crashing the stream handler", async () => {
     const onTelemetry = vi.fn();
     const onFrame = vi.fn();
     const onStatus = vi.fn();
 
-    const client = new StreamWebSocket("sess_123", {
+    const client = await connectClient({
       onTelemetry,
       onFrame,
       onStatus,
     });
-    client.connect();
     mockWsInstance.onopen();
 
     // 1. Valid handshake message
@@ -143,4 +164,3 @@ describe("StreamWebSocket Client", () => {
     client.close();
   });
 });
-

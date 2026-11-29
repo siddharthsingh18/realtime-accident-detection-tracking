@@ -357,7 +357,7 @@ export const Dashboard: React.FC = () => {
             </span>
           </div>
           <div className="font-mono text-[11px] text-slate-400">
-            Model: {health?.models.accident.arch || "YOLOv8s"} • BoT-SORT Tracker
+            Model: {health?.models.accident?.arch || "Architecture unavailable"} • BoT-SORT Tracker
           </div>
         </div>
       </footer>

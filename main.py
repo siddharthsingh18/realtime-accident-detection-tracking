@@ -3,7 +3,7 @@
 Accident Detection & Vehicle Tracking System.
 
 Main CLI pipeline integrating:
-- Custom-trained YOLO model for accident detection (YOLOv8s architecture)
+- Custom-trained YOLO model for accident detection (architecture unverified)
 - Pretrained YOLO11n for vehicle detection
 - BoT-SORT multi-object tracking with unique persistent IDs
 - Multi-frame confirmation state machine (TENTATIVE -> ACTIVE -> MAINTAINED -> removed)

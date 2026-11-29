@@ -3,6 +3,7 @@ import { Outlet, NavLink, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { useSessionStore } from "../store/useSessionStore";
 import { api } from "../api/client";
+import { AlertStreamStatus, connectAlertStream } from "../api/alertStream";
 import { playAlertChime } from "../utils/audio";
 import { showSystemNotification } from "../utils/notifications";
 
@@ -114,9 +115,13 @@ export const AppShell: React.FC = () => {
 
   const [utcTime, setUtcTime] = useState("");
   const [localTime, setLocalTime] = useState("");
-  const [systemInfo, setSystemInfo] = useState<{ device: string; active_sessions: number } | null>(null);
+  const [systemInfo, setSystemInfo] = useState<{
+    device: string;
+    active_sessions: number;
+    inference_status: "not_initialized" | "loading" | "ready" | "failed";
+  } | null>(null);
   const [serviceStatus, setServiceStatus] = useState<"checking" | "online" | "offline">("checking");
-  const [alertStreamStatus, setAlertStreamStatus] = useState<"connecting" | "connected" | "reconnecting">("connecting");
+  const [alertStreamStatus, setAlertStreamStatus] = useState<AlertStreamStatus>("connecting");
   const [incidentCountUnavailable, setIncidentCountUnavailable] = useState(false);
   const isMutedRef = useRef(isMuted);
 
@@ -141,7 +146,11 @@ export const AppShell: React.FC = () => {
     const fetchStatus = async () => {
       try {
         const sys = await api.getSystemStatus();
-        setSystemInfo({ device: sys.device, active_sessions: sys.active_sessions });
+        setSystemInfo({
+          device: sys.device,
+          active_sessions: sys.active_sessions,
+          inference_status: sys.inference_status,
+        });
         setServiceStatus("online");
       } catch {
         setSystemInfo(null);
@@ -161,55 +170,30 @@ export const AppShell: React.FC = () => {
     return () => clearInterval(interval);
   }, [setUnreviewedCount]);
 
-  // Connect to SSE alert stream across all cameras
+  // Connect to the authenticated alert stream across all cameras.
   useEffect(() => {
-    const sseUrl = `${import.meta.env.VITE_API_URL || ""}/api/alerts/stream`;
-    if (typeof EventSource === "undefined") {
-      setAlertStreamStatus("reconnecting");
-      return;
-    }
-
-    let eventSource: EventSource;
-    try {
-      eventSource = new EventSource(sseUrl);
-      eventSource.onopen = () => setAlertStreamStatus("connected");
-      eventSource.onerror = () => setAlertStreamStatus("reconnecting");
-      eventSource.addEventListener("confirmed", (e: MessageEvent) => {
-        try {
-          const data = JSON.parse(e.data);
-          // Play WebAudio alarm chime
-          playAlertChime(isMutedRef.current);
-
-          // Trigger toast
-          addToast({
-            type: "confirmed",
-            title: `Accident Confirmed [${data.camera_id || "Camera"}]`,
-            message: `Hazard zone #${data.zone_id} sustained confirmation hits.`,
-            cameraId: data.camera_id,
-            zoneId: data.zone_id,
-          });
-
-          // System notification
-          showSystemNotification(
-            `ALERT: Accident on ${data.camera_id || "Camera"}`,
-            `Hazard confirmed in Zone #${data.zone_id}`
-          );
-
-          const currentCount = useSessionStore.getState().unreviewedCount;
-          setUnreviewedCount(currentCount + 1);
-        } catch (error) {
-          console.error("Could not process a confirmed-incident alert:", error);
-        }
-      });
-    } catch (error) {
-      setAlertStreamStatus("reconnecting");
-      console.error("Could not start the incident alert stream:", error);
-      return;
-    }
-
-    return () => {
-      eventSource.close();
-    };
+    return connectAlertStream(({ event, data: rawData }) => {
+      if (event !== "confirmed") return;
+      try {
+        const data = JSON.parse(rawData);
+        playAlertChime(isMutedRef.current);
+        addToast({
+          type: "confirmed",
+          title: `Accident Confirmed [${data.camera_id || "Camera"}]`,
+          message: `Hazard zone #${data.zone_id} sustained confirmation hits.`,
+          cameraId: data.camera_id,
+          zoneId: data.zone_id,
+        });
+        showSystemNotification(
+          `ALERT: Accident on ${data.camera_id || "Camera"}`,
+          `Hazard confirmed in Zone #${data.zone_id}`
+        );
+        const currentCount = useSessionStore.getState().unreviewedCount;
+        setUnreviewedCount(currentCount + 1);
+      } catch (error) {
+        console.error("Could not process a confirmed-incident alert:", error);
+      }
+    }, setAlertStreamStatus);
   }, [addToast, setUnreviewedCount]);
 
   interface NavItem {
@@ -279,7 +263,13 @@ export const AppShell: React.FC = () => {
         <div className="absolute inset-0 scanlines opacity-15 pointer-events-none" />
 
         <div className="flex items-center gap-3 relative z-10">
-          <RadarStatusRing status={serviceStatus === "online" ? "normal" : serviceStatus === "offline" ? "warning" : "idle"}>
+          <RadarStatusRing status={
+            serviceStatus === "offline" || systemInfo?.inference_status === "failed"
+              ? "warning"
+              : serviceStatus === "online" && systemInfo?.inference_status === "ready"
+              ? "normal"
+              : "idle"
+          }>
             <div className="p-2 rounded-xl bg-gradient-to-br from-cyan-500 to-blue-700 text-slate-950 shadow-[0_0_15px_rgba(0,240,255,0.4)]">
               <Shield className="w-4 h-4 fill-slate-950 stroke-slate-950" />
             </div>
@@ -302,15 +292,15 @@ export const AppShell: React.FC = () => {
               role="status"
               aria-live="polite"
               className={`text-[10px] font-mono ${
-                serviceStatus === "online"
+                serviceStatus === "online" && systemInfo?.inference_status === "ready"
                   ? "text-emerald-400"
-                  : serviceStatus === "offline"
+                  : serviceStatus === "offline" || systemInfo?.inference_status === "failed"
                   ? "text-amber-300"
                   : "text-slate-400"
               }`}
             >
               {serviceStatus === "online"
-                ? `Backend connected · Alerts ${alertStreamStatus}${incidentCountUnavailable ? " · Alert count unavailable" : ""}`
+                ? `Backend online · Inference ${systemInfo?.inference_status?.replace(/_/g, " ") || "unknown"} · Alerts ${alertStreamStatus}${incidentCountUnavailable ? " · Alert count unavailable" : ""}`
                 : serviceStatus === "offline"
                 ? "Backend unavailable · Alerts reconnecting"
                 : "Connecting to backend…"}

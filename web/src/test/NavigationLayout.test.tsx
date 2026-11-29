@@ -27,6 +27,9 @@ vi.mock("../api/client", () => ({
     sendTestNotification: vi.fn().mockResolvedValue({ success: true }),
   },
 }));
+vi.mock("../api/alertStream", () => ({
+  connectAlertStream: vi.fn(() => () => undefined),
+}));
 
 describe("Grouped Navigation and Developer Tools Layout", () => {
   beforeEach(() => {

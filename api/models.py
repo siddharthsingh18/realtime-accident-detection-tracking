@@ -255,8 +255,14 @@ class SystemStatusResponse(BaseModel):
     active_sessions: int
     max_concurrent_sessions: int = 4
     device: str
+    inference_status: Literal["not_initialized", "loading", "ready", "failed"] = "not_initialized"
     sessions: List[SessionSystemInfo]
     hardware_contention_warning: Optional[str] = None
+
+
+class WebSocketTicketResponse(BaseModel):
+    ticket: str
+    expires_in_seconds: int = 30
 
 
 # --- A/B Compare Models ---

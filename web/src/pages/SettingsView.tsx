@@ -31,6 +31,8 @@ export const SettingsView: React.FC = () => {
   const [systemError, setSystemError] = useState<string | null>(null);
   const [notificationError, setNotificationError] = useState<string | null>(null);
   const [loadingSettings, setLoadingSettings] = useState(true);
+  const [warmingModels, setWarmingModels] = useState(false);
+  const [warmupError, setWarmupError] = useState<string | null>(null);
   const [apiToken, setApiToken] = useState("");
   const [tokenSaved, setTokenSaved] = useState(false);
   const [notifSettings, setNotifSettings] = useState<NotificationSettingsResponse | null>(null);
@@ -127,6 +129,20 @@ export const SettingsView: React.FC = () => {
     }
   };
 
+  const handleWarmupModels = async () => {
+    setWarmingModels(true);
+    setWarmupError(null);
+    try {
+      await api.warmupModels();
+      await loadSettings();
+    } catch (error) {
+      setWarmupError(error instanceof Error ? error.message : "Model initialization failed.");
+      await loadSettings();
+    } finally {
+      setWarmingModels(false);
+    }
+  };
+
   return (
     <div className="space-y-6 max-w-5xl mx-auto">
       {/* Header */}
@@ -139,12 +155,26 @@ export const SettingsView: React.FC = () => {
             </h2>
           </div>
           <p className="text-[11px] text-slate-400 mt-0.5">
-            Hardware limits, visual rendering budget, evidence retention rules, and master pipeline parameters.
+            Backend readiness, visual rendering preferences, notification channels, and pipeline parameters.
           </p>
         </div>
         <StatusPill
-          status={loadingSettings ? "idle" : systemStatus ? "online" : "warning"}
-          label={loadingSettings ? "Checking backend" : systemStatus ? "Backend connected" : "Backend unavailable"}
+          status={
+            loadingSettings
+              ? "idle"
+              : !systemStatus
+              ? "warning"
+              : systemStatus.inference_status === "ready"
+              ? "online"
+              : "warning"
+          }
+          label={
+            loadingSettings
+              ? "Checking backend"
+              : !systemStatus
+              ? "Backend unavailable"
+              : `Backend online · Inference ${(systemStatus.inference_status ?? "not_initialized").replace(/_/g, " ")}`
+          }
         />
       </GlassCard>
 
@@ -158,6 +188,28 @@ export const SettingsView: React.FC = () => {
           </div>
         </div>
       )}
+
+      <GlassCard className="p-4 flex flex-wrap items-center justify-between gap-3" glowColor="cyan">
+        <div>
+          <h3 className="text-xs font-bold uppercase tracking-wide text-slate-200">Inference models</h3>
+          <p className="mt-1 text-[11px] text-slate-400">
+            Status checks do not load models. Initialize them explicitly before starting a live session.
+          </p>
+          {warmupError && <p role="alert" className="mt-2 text-[11px] text-rose-300">{warmupError}</p>}
+        </div>
+        <GlowButton
+          onClick={handleWarmupModels}
+          disabled={warmingModels || systemStatus?.inference_status === "ready"}
+          className="inline-flex items-center gap-2"
+        >
+          <Cpu className="h-3.5 w-3.5" />
+          {warmingModels
+            ? "Initializing…"
+            : systemStatus?.inference_status === "ready"
+            ? "Models ready"
+            : "Initialize models"}
+        </GlowButton>
+      </GlassCard>
 
       {/* Visual Effects & GPU Rendering Budget */}
       <GlassCard className="p-5 space-y-4" glowColor="cyan">

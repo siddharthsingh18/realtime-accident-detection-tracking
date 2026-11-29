@@ -125,7 +125,7 @@ def main():
         snapshot_path=impact_path,
         clip_path=sample_video,
         settings={"vehicle_conf": 0.35, "accident_conf": 0.40, "confirm_hits": 5},
-        model_info={"accident_model": "YOLOv8s (models/accident_yolo11s.pt)", "vehicle_model": "YOLO11n (models/yolo11n.pt)"},
+        model_info={"accident_model": "Custom accident detector (architecture unverified)", "vehicle_model": "YOLO11n (models/yolo11n.pt)"},
         kinematics=kinematics,
         snapshot_before_path=before_path,
         snapshot_after_path=after_path,

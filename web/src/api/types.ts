@@ -107,15 +107,16 @@ export const HealthResponseSchema = z.object({
   status: z.string(),
   device: z.string(),
   models: z.object({
+    status: z.string().optional(),
     accident: z.object({
-      file: z.string(),
-      arch: z.string(),
+      file: z.string().optional(),
+      arch: z.string().optional(),
       classes: z.record(z.string(), z.string()).optional(),
-    }),
+    }).optional(),
     vehicle: z.object({
-      file: z.string(),
-    }),
-  }),
+      file: z.string().optional(),
+    }).optional(),
+  }).passthrough(),
 });
 
 export type HealthResponse = z.infer<typeof HealthResponseSchema>;
@@ -189,6 +190,7 @@ export const SystemStatusResponseSchema = z.object({
   active_sessions: z.number(),
   max_concurrent_sessions: z.number(),
   device: z.string(),
+  inference_status: z.enum(["not_initialized", "loading", "ready", "failed"]).default("not_initialized"),
   sessions: z.array(SessionSystemInfoSchema),
   hardware_contention_warning: z.string().nullable().optional(),
 });

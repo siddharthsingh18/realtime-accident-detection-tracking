@@ -445,7 +445,10 @@ def generate_dossier_pdf(dossier_data: Dict[str, Any], out_path: Optional[str] =
 
     conf_pct = f"{dossier_data['classification']['peak_conf'] * 100:.1f}%"
     origin = dossier_data["classification"]["origin"].upper()
-    models_str = dossier_data["classification"].get("model_info", {}).get("accident_model", "YOLOv8s")
+    models_str = dossier_data["classification"].get("model_info", {}).get(
+        "accident_model",
+        "Custom accident detector (architecture unavailable)",
+    )
 
     lat_val = dossier_data["camera"].get("lat")
     lng_val = dossier_data["camera"].get("lng")

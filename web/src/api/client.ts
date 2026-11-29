@@ -36,6 +36,7 @@ const getApiBase = () => {
 
 const API_BASE = getApiBase();
 const API_TOKEN_KEY = "rad_api_token";
+export const API_TOKEN_CHANGED_EVENT = "rad-api-token-changed";
 
 export function getStoredApiToken(): string | null {
   if (typeof window === "undefined") return null;
@@ -62,6 +63,7 @@ export function saveApiToken(token: string): void {
     window.sessionStorage.removeItem(API_TOKEN_KEY);
   }
   window.localStorage.removeItem(API_TOKEN_KEY);
+  window.dispatchEvent(new Event(API_TOKEN_CHANGED_EVENT));
 }
 
 export class ApiError extends Error {
@@ -122,6 +124,22 @@ export const api = {
   async getSystemStatus(): Promise<SystemStatusResponse> {
     const res = await fetch(`${API_BASE}/api/system`, { headers: getAuthHeaders() });
     return handleResponse(res, SystemStatusResponseSchema);
+  },
+
+  async warmupModels(): Promise<{ status: string }> {
+    const res = await fetch(`${API_BASE}/api/models/warmup`, {
+      method: "POST",
+      headers: getAuthHeaders(),
+    });
+    return handleResponse(res);
+  },
+
+  async createWebSocketTicket(): Promise<{ ticket: string; expires_in_seconds: number }> {
+    const res = await fetch(`${API_BASE}/api/ws-ticket`, {
+      method: "POST",
+      headers: getAuthHeaders(),
+    });
+    return handleResponse(res);
   },
 
   // Sessions

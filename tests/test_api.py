@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 import numpy as np
 import cv2
 
+from api import main as main_module
 from api.main import app, MAX_UPLOAD_SIZE_BYTES
 from api.models import (
     TelemetryMessage,
@@ -65,18 +66,61 @@ def test_telemetry_message_schema():
     assert dumped["dropped_frames"] == 2
 
 
-# 2. Health Endpoint & Real Model Inspection
-def test_api_health_endpoint():
+# 2. Health endpoints must not initialize models as a side effect.
+def test_api_health_endpoint_is_lightweight(monkeypatch):
+    monkeypatch.setattr(main_module, "get_shared_detector", lambda: pytest.fail("health must not load models"))
+    monkeypatch.setattr(main_module, "get_loaded_detector", lambda: None)
+    monkeypatch.setattr(main_module, "get_detector_status", lambda: "not_initialized")
+
     res = client.get("/api/health")
     assert res.status_code == 200
     data = res.json()
     assert data["status"] == "ok"
-    assert "models" in data
-    assert "accident" in data["models"]
-    assert "vehicle" in data["models"]
-    # Verify architecture is not hardcoded to YOLO11s, but reflects checkpoint (e.g. yolov8s)
-    assert "arch" in data["models"]["accident"]
-    assert data["models"]["accident"]["arch"] == "yolov8s"
+    assert data["device"] == "uninitialized"
+    assert data["models"]["status"] == "not_initialized"
+
+
+def test_readiness_endpoint_reports_uninitialized_models(monkeypatch):
+    monkeypatch.setattr(main_module, "get_detector_status", lambda: "not_initialized")
+
+    res = client.get("/api/health/ready")
+    assert res.status_code == 503
+    assert res.json() == {"status": "not_initialized"}
+
+
+def test_system_status_does_not_initialize_models(monkeypatch):
+    monkeypatch.setattr(main_module, "get_shared_detector", lambda: pytest.fail("system status must not load models"))
+    monkeypatch.setattr(main_module, "get_loaded_detector", lambda: None)
+    monkeypatch.setattr(main_module, "get_detector_status", lambda: "not_initialized")
+
+    res = client.get("/api/system")
+    assert res.status_code == 200
+    assert res.json()["inference_status"] == "not_initialized"
+    assert res.json()["device"] == "uninitialized"
+
+
+def test_model_warmup_initializes_on_explicit_request(monkeypatch):
+    monkeypatch.setattr(main_module, "get_shared_detector", lambda: object())
+
+    res = client.post("/api/models/warmup")
+    assert res.status_code == 200
+    assert res.json() == {"status": "ready"}
+
+
+def test_websocket_tickets_require_auth_and_are_single_use(monkeypatch):
+    monkeypatch.setattr(main_module, "API_TOKEN", "test-api-token")
+
+    unauthorized = client.post("/api/ws-ticket")
+    assert unauthorized.status_code == 401
+
+    response = client.post(
+        "/api/ws-ticket",
+        headers={"Authorization": "Bearer test-api-token"},
+    )
+    assert response.status_code == 200
+    ticket = response.json()["ticket"]
+    assert main_module.consume_websocket_ticket(ticket) is True
+    assert main_module.consume_websocket_ticket(ticket) is False
 
 
 # 3. Settings Validation Endpoint Ranges
@@ -229,5 +273,3 @@ def test_onnx_backend_configuration():
     assert telemetry.frame_idx == 0
     assert telemetry.vehicles_in_frame == 0
     assert processor.settings.inference_backend == "onnx"
-
-

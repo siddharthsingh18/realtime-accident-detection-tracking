@@ -5,12 +5,13 @@ export type MapProvider = "carto" | "osm" | "mapbox" | "maptiler" | "custom" | "
 /**
  * Map Tile & GIS Configuration
  *
- * NOTE: The default configuration uses public CartoDB Dark Matter / OpenStreetMap tiles.
- * NO API key is required by default.
+ * The default configuration uses OpenStreetMap tiles. CARTO, Mapbox, and
+ * MapTiler are optional providers and require their own valid provider keys.
  *
  * If you wish to use a commercial provider (Mapbox, MapTiler) or your own tile proxy:
- * - Mapbox: set VITE_MAPBOX_TOKEN in web/.env
- * - MapTiler: set VITE_MAPTILER_KEY in web/.env
+ * - CARTO: set VITE_CARTO_API_KEY in web/.env
+ * - Mapbox: set VITE_MAPBOX_ACCESS_TOKEN in web/.env
+ * - MapTiler: set VITE_MAPTILER_API_KEY in web/.env
  * - Custom URL: set VITE_MAP_TILE_URL in web/.env or via the in-app GIS settings
  */
 
@@ -89,29 +90,33 @@ export function resolveDefaultTileUrl(): { url: string; attribution: string; pro
     };
   }
 
-  if (import.meta.env.VITE_MAPBOX_TOKEN) {
+  const resolvedMapboxToken =
+    import.meta.env.VITE_MAPBOX_ACCESS_TOKEN || import.meta.env.VITE_MAPBOX_TOKEN;
+  if (resolvedMapboxToken) {
     return {
-      url: `https://api.mapbox.com/styles/v1/mapbox/dark-v11/tiles/{z}/{x}/{y}?access_token=${import.meta.env.VITE_MAPBOX_TOKEN}`,
+      url: `https://api.mapbox.com/styles/v1/mapbox/dark-v11/tiles/512/{z}/{x}/{y}?access_token=${encodeURIComponent(resolvedMapboxToken)}`,
       attribution:
         '&copy; <a href="https://www.mapbox.com/">Mapbox</a> &copy; <a href="https://www.openstreetmap.org/">OpenStreetMap</a>',
       providerId: "mapbox",
     };
   }
 
-  if (import.meta.env.VITE_MAPTILER_KEY) {
+  const resolvedMapTilerKey =
+    import.meta.env.VITE_MAPTILER_API_KEY || import.meta.env.VITE_MAPTILER_KEY;
+  if (resolvedMapTilerKey) {
     return {
-      url: `https://api.maptiler.com/maps/dataviz-dark/{z}/{x}/{y}.png?key=${import.meta.env.VITE_MAPTILER_KEY}`,
+      url: `https://api.maptiler.com/maps/streets-v2/256/{z}/{x}/{y}.png?key=${encodeURIComponent(resolvedMapTilerKey)}`,
       attribution:
         '&copy; <a href="https://www.maptiler.com/">MapTiler</a> &copy; <a href="https://www.openstreetmap.org/">OpenStreetMap</a>',
       providerId: "maptiler",
     };
   }
 
-  // 3. Default: CartoDB Dark Matter (No key required)
+  // 3. The fallback resolver is only used for legacy consumers; prefer OSM.
   return {
-    url: MAP_PROVIDERS.carto_dark.url,
-    attribution: MAP_PROVIDERS.carto_dark.attribution,
-    providerId: "carto_dark",
+    url: MAP_PROVIDERS.osm_standard.url,
+    attribution: MAP_PROVIDERS.osm_standard.attribution,
+    providerId: "osm_standard",
   };
 }
 

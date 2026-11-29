@@ -262,7 +262,7 @@ export const AnalyzeView: React.FC = () => {
               <div className="text-xs text-slate-400 font-display">ACTIVE PIPELINE ACCELERATOR</div>
               <div className="text-base font-bold font-mono text-slate-100 flex items-center gap-1.5 mt-0.5">
                 <Cpu className="w-4 h-4 text-cyan-400" />
-                <span>{health?.models.accident.arch || "YOLOv8s"} Dual Engine ({health?.device || "auto"})</span>
+                <span>{health?.models.accident?.arch || "Architecture unavailable"} Dual Engine ({health?.device || "unknown"})</span>
               </div>
             </div>
 
