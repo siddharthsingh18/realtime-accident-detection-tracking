@@ -18,6 +18,7 @@ import { GlassCard } from "../components/ui/GlassCard";
 import { SectionHeader } from "../components/ui/SectionHeader";
 import { MetricTile } from "../components/ui/MetricTile";
 import { StatusPill } from "../components/ui/StatusPill";
+import { Badge } from "../components/ui/Badge";
 import { FileVideo, Activity, Cpu } from "lucide-react";
 
 const HeroTrafficScene = lazy(() => import("../components/3d/HeroTrafficScene"));
@@ -248,9 +249,12 @@ export const AnalyzeView: React.FC = () => {
         <div className="lg:col-span-4 flex flex-col justify-between gap-3">
           <GlassCard variant="cyan" glow={true} className="p-4 flex-1 flex flex-col justify-between">
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-mono uppercase tracking-widest text-cyan-400 font-bold">
-                COMMAND NODE STATUS
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] font-mono uppercase tracking-widest text-cyan-400 font-bold">
+                  COMMAND NODE STATUS
+                </span>
+                <Badge variant="lab" size="sm">LAB</Badge>
+              </div>
               <StatusPill
                 status={isConfirmedAlert ? "critical" : status === "running" ? "active" : "idle"}
                 label={isConfirmedAlert ? "INCIDENT DETECTED" : status === "running" ? "STREAM LIVE" : status.toUpperCase()}

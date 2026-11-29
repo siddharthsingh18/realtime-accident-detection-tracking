@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { GlassCard } from "../components/ui/GlassCard";
 import { GlowButton } from "../components/ui/GlowButton";
+import { Badge } from "../components/ui/Badge";
 
 export const CompareView: React.FC = () => {
   const [source, setSource] = useState("sample1");
@@ -55,6 +56,7 @@ export const CompareView: React.FC = () => {
               <h2 className="text-sm sm:text-base font-extrabold font-display tracking-wider uppercase text-slate-100">
                 A/B PIPELINE COMPARISON ENGINE
               </h2>
+              <Badge variant="lab" size="sm">LAB</Badge>
             </div>
             <p className="text-[11px] font-mono text-slate-400 mt-0.5">
               Compare two detection configurations side-by-side on identical video footage.

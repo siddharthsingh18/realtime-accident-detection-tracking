@@ -5,6 +5,7 @@ import { GlassCard } from "../components/ui/GlassCard";
 import { StatusPill } from "../components/ui/StatusPill";
 import { SectionHeader } from "../components/ui/SectionHeader";
 import { MetricTile } from "../components/ui/MetricTile";
+import { Badge } from "../components/ui/Badge";
 import {
   BarChart,
   Bar,
@@ -62,6 +63,7 @@ export const EvaluationView: React.FC = () => {
               <h2 className="text-sm font-extrabold uppercase tracking-wide text-slate-100">
                 Accident Detection Evaluation Harness
               </h2>
+              <Badge variant="lab" size="sm">LAB</Badge>
             </div>
             <p className="text-[11px] text-slate-400 mt-0.5">
               Strict offline benchmark verifying precision, recall, false alarm rates, and detection latency.
@@ -147,6 +149,7 @@ export const EvaluationView: React.FC = () => {
             <h2 className="text-sm font-extrabold uppercase tracking-wide text-slate-100 flex items-center gap-2">
               <span>Evaluation Report:</span>
               <span className="font-mono text-cyan-300 font-bold">{report.run_id}</span>
+              <Badge variant="lab" size="sm">LAB</Badge>
             </h2>
           </div>
           <p className="text-[11px] text-slate-400 mt-0.5">

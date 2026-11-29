@@ -67,7 +67,7 @@ export const SettingsView: React.FC = () => {
 
     if (notificationResult.status === "fulfilled") {
       setNotifSettings(notificationResult.value);
-      setCooldown(notificationResult.value.cooldown_seconds);
+      setCooldown(notificationResult.value?.cooldown_seconds ?? 60);
     } else {
       setNotifSettings(null);
       setNotificationError(
@@ -382,7 +382,7 @@ export const SettingsView: React.FC = () => {
                   min="10"
                   max="300"
                   step="5"
-                  value={cooldown}
+                  value={cooldown ?? 60}
                   onChange={(e) => setCooldown(parseInt(e.target.value, 10))}
                   className="flex-1 h-1.5 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-rose-500"
                 />

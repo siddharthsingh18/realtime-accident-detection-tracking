@@ -38,7 +38,9 @@ export const ReviewQueue: React.FC = () => {
 
   // Debounce search query
   useEffect(() => {
-    const timer = setTimeout(() => setDebouncedSearch(searchQuery), 250);
+    const timer = setTimeout(() => {
+      setDebouncedSearch((prev) => (prev !== searchQuery ? searchQuery : prev));
+    }, 250);
     return () => clearTimeout(timer);
   }, [searchQuery]);
 
