@@ -19,11 +19,14 @@ import {
   Zap,
   Gauge,
   Eye,
+  FlaskConical,
 } from "lucide-react";
 
 export const SettingsView: React.FC = () => {
   const effectsQuality = useSessionStore((s) => s.effectsQuality);
   const setEffectsQuality = useSessionStore((s) => s.setEffectsQuality);
+  const devToolsEnabled = useSessionStore((s) => s.devToolsEnabled);
+  const setDevToolsEnabled = useSessionStore((s) => s.setDevToolsEnabled);
   const [systemStatus, setSystemStatus] = useState<SystemStatusResponse | null>(null);
   const [retentionDays, setRetentionDays] = useState(30);
   const [maxStorageGB, setMaxStorageGB] = useState(5.0);
@@ -433,6 +436,55 @@ export const SettingsView: React.FC = () => {
                   ✓ Token saved to local storage
                 </div>
               )}
+            </div>
+          </GlassCard>
+
+          {/* Advanced: Developer Tools Switch */}
+          <GlassCard className="p-5 space-y-3 text-xs" glowColor="cyan">
+            <div className="flex items-center justify-between">
+              <SectionHeader
+                title="Advanced: Developer Tools (Lab)"
+                icon={<FlaskConical className="w-4 h-4 text-purple-400" />}
+              />
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase tracking-wider border ${
+                  devToolsEnabled
+                    ? "bg-purple-950/80 text-purple-300 border-purple-700 shadow-[0_0_8px_rgba(168,85,247,0.3)]"
+                    : "bg-slate-900 text-slate-400 border-slate-700"
+                }`}
+              >
+                {devToolsEnabled ? "ENABLED" : "DISABLED"}
+              </span>
+            </div>
+
+            <div className="space-y-3">
+              <p className="text-[11px] text-slate-400 leading-relaxed font-sans">
+                Controls visibility of engineering and evaluation tools: <strong>Analyze Studio (video drag-and-drop)</strong>, <strong>A/B Model Comparison</strong>, and the <strong>Automated Benchmark Evaluation Suite</strong>.
+              </p>
+              <div className="p-2.5 bg-slate-950/60 rounded-xl border border-slate-800 text-[11px] font-mono text-slate-400 space-y-1">
+                <div>• Default: <span className="text-slate-200">OFF in production builds, ON in development</span>.</div>
+                <div>• Override via env: <code className="text-cyan-300">VITE_ENABLE_DEV_TOOLS="true"</code></div>
+                <div>• Direct URL deep links work even when disabled, showing a helper banner.</div>
+              </div>
+
+              <div className="pt-1 flex items-center justify-between">
+                <span className="font-semibold text-slate-200">Show Developer Tools in Sidebar &amp; Palette</span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={devToolsEnabled}
+                  onClick={() => setDevToolsEnabled(!devToolsEnabled)}
+                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                    devToolsEnabled ? "bg-purple-600 shadow-[0_0_12px_rgba(168,85,247,0.5)]" : "bg-slate-800 border-slate-700"
+                  }`}
+                >
+                  <span
+                    className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-lg ring-0 transition duration-200 ease-in-out ${
+                      devToolsEnabled ? "translate-x-5" : "translate-x-0"
+                    }`}
+                  />
+                </button>
+              </div>
             </div>
           </GlassCard>
         </div>

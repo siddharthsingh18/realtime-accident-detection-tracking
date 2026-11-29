@@ -46,6 +46,7 @@ interface SessionState {
   theme: ThemeMode;
   effectsQuality: EffectsQuality;
   unreviewedCount: number;
+  devToolsEnabled: boolean;
 
   // Vector Overlay Toggles
   showZoneBoxes: boolean;
@@ -85,6 +86,7 @@ interface SessionState {
   toggleTheme: () => void;
   setEffectsQuality: (quality: EffectsQuality) => void;
   setUnreviewedCount: (count: number) => void;
+  setDevToolsEnabled: (enabled: boolean) => void;
   toggleOverlay: (key: "showZoneBoxes" | "showVehicleBoxes" | "showMotionTrails" | "showGhostOutlines" | "showSpeedVectors") => void;
   toggleBboxOverlay: () => void;
   setCommandPaletteOpen: (open: boolean) => void;
@@ -100,6 +102,20 @@ const STORAGE_KEY_THEME = "rad_theme";
 const STORAGE_KEY_DENSITY = "rad_density";
 const STORAGE_KEY_MUTED = "rad_muted";
 const STORAGE_KEY_EFFECTS = "rad_effects_quality";
+const STORAGE_KEY_DEV_TOOLS = "rad_dev_tools_enabled";
+
+export function getDefaultDevToolsEnabled(): boolean {
+  try {
+    if (import.meta.env.VITE_ENABLE_DEV_TOOLS !== undefined) {
+      return import.meta.env.VITE_ENABLE_DEV_TOOLS === "true" || import.meta.env.VITE_ENABLE_DEV_TOOLS === "1";
+    }
+    const saved = localStorage.getItem(STORAGE_KEY_DEV_TOOLS);
+    if (saved !== null) {
+      return JSON.parse(saved);
+    }
+  } catch {}
+  return Boolean(import.meta.env.DEV);
+}
 
 function getDefaultEffectsQuality(): EffectsQuality {
   if (typeof window === "undefined") return "high";
@@ -161,6 +177,7 @@ export const useSessionStore = create<SessionState>((set) => ({
   theme: loadSafe(STORAGE_KEY_THEME, "dark"),
   effectsQuality: getDefaultEffectsQuality(),
   unreviewedCount: 0,
+  devToolsEnabled: getDefaultDevToolsEnabled(),
 
   showZoneBoxes: true,
   showVehicleBoxes: true,
@@ -280,6 +297,11 @@ export const useSessionStore = create<SessionState>((set) => ({
   },
 
   setUnreviewedCount: (unreviewedCount) => set({ unreviewedCount }),
+
+  setDevToolsEnabled: (devToolsEnabled) => {
+    saveSafe(STORAGE_KEY_DEV_TOOLS, devToolsEnabled);
+    set({ devToolsEnabled });
+  },
 
   toggleOverlay: (key) => set((state) => ({ [key]: !state[key] })),
   toggleBboxOverlay: () => set((state) => ({ showClientBboxOverlay: !state.showClientBboxOverlay })),

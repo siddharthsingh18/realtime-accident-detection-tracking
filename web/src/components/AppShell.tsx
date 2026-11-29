@@ -28,6 +28,7 @@ import {
   Film,
   ClipboardCheck,
   Map as MapIcon,
+  FlaskConical,
 } from "lucide-react";
 
 import { AlertDrawer } from "./AlertDrawer";
@@ -63,6 +64,7 @@ export const AppShell: React.FC = () => {
     activeCameraId,
     effectsQuality,
     setEffectsQuality,
+    devToolsEnabled,
   } = useSessionStore(
     useShallow((s) => ({
       theme: s.theme,
@@ -81,6 +83,7 @@ export const AppShell: React.FC = () => {
       activeCameraId: s.activeCameraId,
       effectsQuality: s.effectsQuality,
       setEffectsQuality: s.setEffectsQuality,
+      devToolsEnabled: s.devToolsEnabled,
     }))
   );
 
@@ -94,6 +97,23 @@ export const AppShell: React.FC = () => {
       document.documentElement.classList.add("dark");
     }
   }, [theme]);
+
+  // Sync document title to active route label
+  useEffect(() => {
+    const path = location.pathname;
+    let pageLabel = "Live Wall";
+    if (path === "/map") pageLabel = "Tactical Map";
+    else if (path.startsWith("/camera")) pageLabel = "Focus View";
+    else if (path.startsWith("/incidents")) pageLabel = "Incident Queue";
+    else if (path === "/analytics") pageLabel = "Traffic Intel";
+    else if (path === "/cameras") pageLabel = "Cameras";
+    else if (path === "/settings") pageLabel = "Settings";
+    else if (path.startsWith("/analyze")) pageLabel = "Analyze (Lab)";
+    else if (path.startsWith("/compare")) pageLabel = "A/B Compare (Lab)";
+    else if (path.startsWith("/evaluation")) pageLabel = "Evaluation (Lab)";
+
+    document.title = `${pageLabel} • Incident Command Console`;
+  }, [location.pathname]);
 
   const [utcTime, setUtcTime] = useState("");
   const [localTime, setLocalTime] = useState("");
@@ -163,18 +183,67 @@ export const AppShell: React.FC = () => {
     };
   }, [isMuted, unreviewedCount, addToast, setUnreviewedCount]);
 
-  const navItems = [
-    { to: "/", label: t("nav.live_wall"), icon: <Monitor className="w-4 h-4" /> },
-    { to: "/map", label: t("nav.map", "GIS Map"), icon: <MapIcon className="w-4 h-4" /> },
-    { to: "/analyze", label: t("nav.analyze", "Analyze (I/O)"), icon: <Film className="w-4 h-4" /> },
-    { to: `/camera/${activeCameraId}`, label: t("nav.focus_view"), icon: <Eye className="w-4 h-4" /> },
-    { to: "/incidents", label: t("nav.review_queue"), icon: <AlertCircle className="w-4 h-4" /> },
-    { to: "/analytics", label: t("nav.analytics"), icon: <BarChart3 className="w-4 h-4" /> },
-    { to: "/compare", label: t("nav.compare"), icon: <GitCompare className="w-4 h-4" /> },
-    { to: "/cameras", label: t("nav.cameras"), icon: <Camera className="w-4 h-4" /> },
-    { to: "/evaluation", label: t("nav.evaluation", "Evaluation"), icon: <ClipboardCheck className="w-4 h-4" /> },
-    { to: "/settings", label: t("nav.settings"), icon: <Settings className="w-4 h-4" /> },
+  interface NavItem {
+    to: string;
+    label: string;
+    icon: React.ReactNode;
+    badge?: number;
+    isLab?: boolean;
+  }
+
+  interface NavGroup {
+    id: string;
+    label: string;
+    items: NavItem[];
+    isLab?: boolean;
+  }
+
+  const mainGroups: NavGroup[] = [
+    {
+      id: "surveillance",
+      label: t("nav.group_surveillance", "SURVEILLANCE"),
+      items: [
+        { to: "/", label: t("nav.live_wall", "Live Wall"), icon: <Monitor className="w-4 h-4" /> },
+        { to: "/map", label: t("nav.map", "Tactical Map"), icon: <MapIcon className="w-4 h-4" /> },
+        { to: `/camera/${activeCameraId}`, label: t("nav.focus_view", "Focus View"), icon: <Eye className="w-4 h-4" /> },
+      ],
+    },
+    {
+      id: "incidents",
+      label: t("nav.group_incidents", "INCIDENTS"),
+      items: [
+        { to: "/incidents", label: t("nav.review_queue", "Incident Queue"), icon: <AlertCircle className="w-4 h-4" />, badge: unreviewedCount },
+        { to: "/analytics", label: t("nav.analytics", "Traffic Intel"), icon: <BarChart3 className="w-4 h-4" /> },
+      ],
+    },
+    ...(devToolsEnabled
+      ? [
+          {
+            id: "devtools",
+            label: t("nav.group_devtools", "DEVELOPER TOOLS"),
+            isLab: true,
+            items: [
+              { to: "/analyze", label: t("nav.analyze", "Analyze"), icon: <Film className="w-4 h-4" />, isLab: true },
+              { to: "/compare", label: t("nav.compare", "A/B Compare"), icon: <GitCompare className="w-4 h-4" />, isLab: true },
+              { to: "/evaluation", label: t("nav.evaluation", "Evaluation"), icon: <ClipboardCheck className="w-4 h-4" />, isLab: true },
+            ],
+          },
+        ]
+      : []),
   ];
+
+  const adminGroup: NavGroup = {
+    id: "admin",
+    label: t("nav.group_admin", "ADMINISTRATION"),
+    items: [
+      { to: "/cameras", label: t("nav.cameras", "Cameras"), icon: <Camera className="w-4 h-4" /> },
+      { to: "/settings", label: t("nav.settings", "Settings"), icon: <Settings className="w-4 h-4" /> },
+    ],
+  };
+
+  const isDevToolRoute = ["/analyze", "/compare", "/evaluation"].some(
+    (p) => location.pathname === p || location.pathname.startsWith(`${p}/`)
+  );
 
   return (
     <div
@@ -327,36 +396,108 @@ export const AppShell: React.FC = () => {
         <aside className={`w-14 sm:w-56 border-r border-slate-800 flex flex-col justify-between py-3 px-2 sm:px-3 shadow-2xl ${
           effectsQuality === "high" ? "bg-slate-950/70 backdrop-blur-xl" : "bg-slate-950"
         }`}>
-          <nav className="space-y-1">
-            {navItems.map((item) => {
-              const isActive = location.pathname === item.to || (item.to.startsWith("/camera") && location.pathname.startsWith("/camera"));
-              return (
-                <NavLink
-                  key={item.to}
-                  to={item.to}
-                  className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold font-display tracking-wide uppercase transition-all duration-200 ${
-                    isActive
-                      ? "bg-cyan-500/15 text-cyan-300 border border-cyan-400/40 shadow-[0_0_15px_rgba(0,240,255,0.25)] font-bold"
-                      : "text-slate-400 hover:text-slate-200 hover:bg-slate-900/60 border border-transparent"
-                  }`}
-                >
-                  <span className={isActive ? "text-cyan-400 drop-shadow-[0_0_8px_rgba(0,240,255,0.6)]" : ""}>
-                    {item.icon}
-                  </span>
-                  <span className="hidden sm:inline">{item.label}</span>
-                </NavLink>
-              );
-            })}
-          </nav>
+          <div className="flex-1 overflow-y-auto space-y-3 pr-0.5 custom-scrollbar">
+            {mainGroups.map((group) => (
+              <div key={group.id} className="space-y-1">
+                <div className="hidden sm:flex items-center justify-between px-3 pt-1.5 pb-1 text-[10px] font-mono font-bold tracking-wider text-slate-500 uppercase">
+                  <span>{group.label}</span>
+                  {group.isLab && (
+                    <span className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-purple-950/90 text-purple-300 border border-purple-800/60 uppercase">
+                      Lab
+                    </span>
+                  )}
+                </div>
+                <div className="sm:hidden border-t border-slate-800/80 my-1" />
+                <nav className="space-y-0.5">
+                  {group.items.map((item) => {
+                    const isActive = location.pathname === item.to || (item.to.startsWith("/camera") && location.pathname.startsWith("/camera"));
+                    return (
+                      <NavLink
+                        key={item.to}
+                        to={item.to}
+                        className={`flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold font-display tracking-wide uppercase transition-all duration-200 ${
+                          isActive
+                            ? "bg-cyan-500/15 text-cyan-300 border border-cyan-400/40 shadow-[0_0_15px_rgba(0,240,255,0.25)] font-bold"
+                            : "text-slate-400 hover:text-slate-200 hover:bg-slate-900/60 border border-transparent"
+                        }`}
+                      >
+                        <div className="flex items-center gap-3">
+                          <span className={isActive ? "text-cyan-400 drop-shadow-[0_0_8px_rgba(0,240,255,0.6)]" : ""}>
+                            {item.icon}
+                          </span>
+                          <span className="hidden sm:inline">{item.label}</span>
+                        </div>
+                        {item.badge !== undefined && item.badge > 0 && (
+                          <span className="hidden sm:inline-flex px-1.5 py-0.5 rounded-full text-[10px] font-mono font-black bg-rose-600 text-white">
+                            {item.badge}
+                          </span>
+                        )}
+                        {item.isLab && (
+                          <span className="hidden sm:inline text-[9px] font-mono text-purple-400 opacity-70">
+                            lab
+                          </span>
+                        )}
+                      </NavLink>
+                    );
+                  })}
+                </nav>
+              </div>
+            ))}
+          </div>
 
-          <div className="hidden sm:block p-3 rounded-xl bg-slate-950/80 border border-slate-800 text-[10px] text-slate-500 font-mono shadow-inner">
-            <div className="text-cyan-400 font-bold tracking-wider">COMMAND NODE 01</div>
-            <div className="text-slate-400 mt-0.5">Press ? for shortcuts</div>
+          {/* Administration Section pinned at bottom */}
+          <div className="pt-2 border-t border-slate-800/80 space-y-1 shrink-0">
+            <div className="hidden sm:block px-3 pt-1 pb-1 text-[10px] font-mono font-bold tracking-wider text-slate-500 uppercase">
+              {adminGroup.label}
+            </div>
+            <div className="sm:hidden border-t border-slate-800/80 my-1" />
+            <nav className="space-y-0.5">
+              {adminGroup.items.map((item) => {
+                const isActive = location.pathname === item.to;
+                return (
+                  <NavLink
+                    key={item.to}
+                    to={item.to}
+                    className={`flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-semibold font-display tracking-wide uppercase transition-all duration-200 ${
+                      isActive
+                        ? "bg-cyan-500/15 text-cyan-300 border border-cyan-400/40 shadow-[0_0_15px_rgba(0,240,255,0.25)] font-bold"
+                        : "text-slate-400 hover:text-slate-200 hover:bg-slate-900/60 border border-transparent"
+                    }`}
+                  >
+                    <span className={isActive ? "text-cyan-400 drop-shadow-[0_0_8px_rgba(0,240,255,0.6)]" : ""}>
+                      {item.icon}
+                    </span>
+                    <span className="hidden sm:inline">{item.label}</span>
+                  </NavLink>
+                );
+              })}
+            </nav>
+
+            <div className="hidden sm:block mt-2 p-2.5 rounded-xl bg-slate-950/80 border border-slate-800 text-[10px] text-slate-500 font-mono shadow-inner">
+              <div className="text-cyan-400 font-bold tracking-wider">COMMAND NODE 01</div>
+              <div className="text-slate-400 mt-0.5">Press ? for shortcuts</div>
+            </div>
           </div>
         </aside>
 
         {/* Content View with Page Transition */}
         <main className={`flex-1 overflow-y-auto ${density === "compact" ? "p-2 sm:p-4" : "p-4 sm:p-6"}`}>
+          {isDevToolRoute && !devToolsEnabled && (
+            <div className="mb-4 px-3.5 py-2.5 bg-slate-900/95 border border-purple-500/50 text-purple-200 text-xs rounded-xl flex items-center justify-between shadow-lg font-mono animate-fade-in">
+              <div className="flex items-center gap-2">
+                <FlaskConical className="w-4 h-4 text-purple-400 shrink-0" />
+                <span>
+                  <strong>Developer tool.</strong> Enable Developer tools in Settings to show it in the menu.
+                </span>
+              </div>
+              <NavLink
+                to="/settings"
+                className="px-2.5 py-1 bg-purple-900/90 hover:bg-purple-800 text-purple-200 hover:text-white border border-purple-600 rounded-lg text-[11px] font-semibold transition shrink-0"
+              >
+                Settings
+              </NavLink>
+            </div>
+          )}
           <motion.div
             key={location.pathname}
             initial={{ opacity: 0, y: 8 }}

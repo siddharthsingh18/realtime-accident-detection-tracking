@@ -16,6 +16,7 @@ export const CommandPalette: React.FC = () => {
     effectsQuality,
     setEffectsQuality,
     setActiveCameraId,
+    devToolsEnabled,
   } = useSessionStore(
     useShallow((s) => ({
       isCommandPaletteOpen: s.isCommandPaletteOpen,
@@ -28,6 +29,7 @@ export const CommandPalette: React.FC = () => {
       effectsQuality: s.effectsQuality,
       setEffectsQuality: s.setEffectsQuality,
       setActiveCameraId: s.setActiveCameraId,
+      devToolsEnabled: s.devToolsEnabled,
     }))
   );
 
@@ -37,13 +39,13 @@ export const CommandPalette: React.FC = () => {
 
   const actions = [
     { id: "nav_wall", title: "Go to Live Wall", icon: <Monitor className="w-4 h-4 text-cyan-400" />, run: () => navigate("/") },
-    { id: "nav_map", title: "Go to GIS Situational Map", icon: <MapPin className="w-4 h-4 text-emerald-400" />, run: () => navigate("/map") },
-    { id: "nav_analyze", title: "Go to Analyze Studio (I/O)", icon: <Film className="w-4 h-4 text-cyan-400" />, run: () => navigate("/analyze") },
-    { id: "nav_review", title: "Go to Review Queue", icon: <AlertCircle className="w-4 h-4 text-rose-400" />, run: () => navigate("/incidents") },
-    { id: "nav_analytics", title: "Go to Incident Analytics", icon: <BarChart3 className="w-4 h-4 text-amber-400" />, run: () => navigate("/analytics") },
-    { id: "nav_compare", title: "Go to A/B Comparison", icon: <GitCompare className="w-4 h-4 text-cyan-400" />, run: () => navigate("/compare") },
-    { id: "nav_cameras", title: "Go to Camera Setup", icon: <Camera className="w-4 h-4 text-emerald-400" />, run: () => navigate("/cameras") },
-    { id: "nav_evaluation", title: "Go to Model Evaluation", icon: <ClipboardCheck className="w-4 h-4 text-purple-400" />, run: () => navigate("/evaluation") },
+    { id: "nav_map", title: "Go to Tactical Map", icon: <MapPin className="w-4 h-4 text-emerald-400" />, run: () => navigate("/map") },
+    ...(devToolsEnabled ? [{ id: "nav_analyze", title: "Go to Analyze (Studio)", icon: <Film className="w-4 h-4 text-cyan-400" />, run: () => navigate("/analyze") }] : []),
+    { id: "nav_review", title: "Go to Incident Queue", icon: <AlertCircle className="w-4 h-4 text-rose-400" />, run: () => navigate("/incidents") },
+    { id: "nav_analytics", title: "Go to Traffic Intel (Analytics)", icon: <BarChart3 className="w-4 h-4 text-amber-400" />, run: () => navigate("/analytics") },
+    ...(devToolsEnabled ? [{ id: "nav_compare", title: "Go to A/B Comparison", icon: <GitCompare className="w-4 h-4 text-cyan-400" />, run: () => navigate("/compare") }] : []),
+    { id: "nav_cameras", title: "Go to Cameras", icon: <Camera className="w-4 h-4 text-emerald-400" />, run: () => navigate("/cameras") },
+    ...(devToolsEnabled ? [{ id: "nav_evaluation", title: "Go to Model Evaluation", icon: <ClipboardCheck className="w-4 h-4 text-purple-400" />, run: () => navigate("/evaluation") }] : []),
     { id: "nav_settings", title: "Go to System Settings", icon: <Settings className="w-4 h-4 text-slate-300" />, run: () => navigate("/settings") },
     { id: "cam_1", title: "Switch to Camera 01 (North)", icon: <Camera className="w-4 h-4 text-cyan-400" />, run: () => { setActiveCameraId("cam_01"); navigate("/camera/cam_01"); } },
     { id: "cam_2", title: "Switch to Camera 02 (Highway)", icon: <Camera className="w-4 h-4 text-cyan-400" />, run: () => { setActiveCameraId("cam_02"); navigate("/camera/cam_02"); } },

@@ -2,7 +2,125 @@ import type { TileLayerOptions } from "leaflet";
 
 export type MapProvider = "carto" | "osm" | "mapbox" | "maptiler" | "custom" | "grid";
 
+/**
+ * Map Tile & GIS Configuration
+ *
+ * NOTE: The default configuration uses public CartoDB Dark Matter / OpenStreetMap tiles.
+ * NO API key is required by default.
+ *
+ * If you wish to use a commercial provider (Mapbox, MapTiler) or your own tile proxy:
+ * - Mapbox: set VITE_MAPBOX_TOKEN in web/.env
+ * - MapTiler: set VITE_MAPTILER_KEY in web/.env
+ * - Custom URL: set VITE_MAP_TILE_URL in web/.env or via the in-app GIS settings
+ */
+
+export interface TileProviderOption {
+  id: string;
+  name: string;
+  url: string;
+  attribution: string;
+  requiresKey: boolean;
+  subdomains?: string;
+  maxZoom?: number;
+}
+
+export const MAP_PROVIDERS: Record<string, TileProviderOption> = {
+  carto_dark: {
+    id: "carto_dark",
+    name: "Dark Matter (CartoDB)",
+    url: "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png",
+    attribution:
+      '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions" target="_blank" rel="noreferrer">CARTO</a>',
+    requiresKey: false,
+    subdomains: "abcd",
+    maxZoom: 19,
+  },
+  osm_standard: {
+    id: "osm_standard",
+    name: "OpenStreetMap (Standard)",
+    url: "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+    attribution:
+      '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a> contributors',
+    requiresKey: false,
+    subdomains: "abc",
+    maxZoom: 19,
+  },
+  carto_light: {
+    id: "carto_light",
+    name: "Positron Light (CartoDB)",
+    url: "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png",
+    attribution:
+      '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions" target="_blank" rel="noreferrer">CARTO</a>',
+    requiresKey: false,
+    subdomains: "abcd",
+    maxZoom: 19,
+  },
+};
+
+export function resolveDefaultTileUrl(): { url: string; attribution: string; providerId: string } {
+  // 1. Check runtime localStorage override
+  try {
+    const customUrl = localStorage.getItem("gis_custom_tile_url");
+    if (customUrl) {
+      return {
+        url: customUrl,
+        attribution: "Custom Tile Provider",
+        providerId: "custom",
+      };
+    }
+    const chosenProvider = localStorage.getItem("gis_chosen_provider");
+    if (chosenProvider && MAP_PROVIDERS[chosenProvider]) {
+      return {
+        url: MAP_PROVIDERS[chosenProvider].url,
+        attribution: MAP_PROVIDERS[chosenProvider].attribution,
+        providerId: chosenProvider,
+      };
+    }
+  } catch {
+    // Ignore localStorage access restrictions
+  }
+
+  // 2. Check environment variable overrides
+  if (import.meta.env.VITE_MAP_TILE_URL) {
+    return {
+      url: import.meta.env.VITE_MAP_TILE_URL,
+      attribution: "Custom Map Provider",
+      providerId: "custom",
+    };
+  }
+
+  if (import.meta.env.VITE_MAPBOX_TOKEN) {
+    return {
+      url: `https://api.mapbox.com/styles/v1/mapbox/dark-v11/tiles/{z}/{x}/{y}?access_token=${import.meta.env.VITE_MAPBOX_TOKEN}`,
+      attribution:
+        '&copy; <a href="https://www.mapbox.com/">Mapbox</a> &copy; <a href="https://www.openstreetmap.org/">OpenStreetMap</a>',
+      providerId: "mapbox",
+    };
+  }
+
+  if (import.meta.env.VITE_MAPTILER_KEY) {
+    return {
+      url: `https://api.maptiler.com/maps/dataviz-dark/{z}/{x}/{y}.png?key=${import.meta.env.VITE_MAPTILER_KEY}`,
+      attribution:
+        '&copy; <a href="https://www.maptiler.com/">MapTiler</a> &copy; <a href="https://www.openstreetmap.org/">OpenStreetMap</a>',
+      providerId: "maptiler",
+    };
+  }
+
+  // 3. Default: CartoDB Dark Matter (No key required)
+  return {
+    url: MAP_PROVIDERS.carto_dark.url,
+    attribution: MAP_PROVIDERS.carto_dark.attribution,
+    providerId: "carto_dark",
+  };
+}
+
+const resolved = resolveDefaultTileUrl();
+
 export const MAP_CONFIG = {
+  tileUrl: resolved.url,
+  fallbackTileUrl: MAP_PROVIDERS.osm_standard.url,
+  attribution: resolved.attribution,
   defaultCenter: [28.6139, 77.209] as [number, number],
   defaultZoom: 14,
   minZoom: 3,

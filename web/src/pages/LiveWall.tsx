@@ -18,6 +18,7 @@ import {
   Play,
   Pause,
   Monitor,
+  Camera,
 } from "lucide-react";
 import { GlassCard } from "../components/ui/GlassCard";
 import { VideoHudOverlay } from "../components/ui/VideoHudOverlay";
@@ -29,17 +30,23 @@ export const LiveWall: React.FC = () => {
     wallLayout,
     setWallLayout,
     tileCameras,
+    setTileCameras,
     setActiveCameraId,
     cameraTelemetry,
     isMock,
+    devToolsEnabled,
+    setDevToolsEnabled,
   } = useSessionStore(
     useShallow((s) => ({
       wallLayout: s.wallLayout,
       setWallLayout: s.setWallLayout,
       tileCameras: s.tileCameras,
+      setTileCameras: s.setTileCameras,
       setActiveCameraId: s.setActiveCameraId,
       cameraTelemetry: s.cameraTelemetry,
       isMock: s.isMock,
+      devToolsEnabled: s.devToolsEnabled,
+      setDevToolsEnabled: s.setDevToolsEnabled,
     }))
   );
 
@@ -58,10 +65,13 @@ export const LiveWall: React.FC = () => {
     api
       .getCameras()
       .then((cams) => {
-        if (cams.length > 0) setCameras(cams);
+        setCameras(cams);
+        if (cams.length === 0) {
+          setTileCameras([]);
+        }
       })
       .catch((e) => console.warn("Failed to load cameras for Live Wall:", e));
-  }, []);
+  }, [setTileCameras]);
 
   // Keyboard navigation for Live Wall
   useEffect(() => {
@@ -185,59 +195,92 @@ export const LiveWall: React.FC = () => {
         </div>
       </GlassCard>
 
-      {/* Camera Grid Tiles */}
-      <div
-        className={`grid gap-4 ${
-          wallLayout === "1"
-            ? "grid-cols-1"
-            : wallLayout === "2"
-            ? "grid-cols-1 lg:grid-cols-2"
-            : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 xl:grid-cols-4"
-        }`}
-      >
-        {(() => {
-          let activeRunningCount = 0;
-          return displayedCameras.map((camId, idx) => {
-            const cam = cameras.find((c) => c.id === camId);
-            const name = cam?.name || `Camera ${idx + 1} (${camId})`;
-            const telemetry = cameraTelemetry[camId] || null;
-            const isConfirmedAlert = telemetry && telemetry.confirmed_accidents > 0;
-            const isMaintained = telemetry && telemetry.zones?.some((z) => z.status === "MAINTAINED");
-            const isSelected = idx === selectedTileIndex;
+      {/* Camera Grid Tiles or Empty State */}
+      {displayedCameras.length === 0 ? (
+        <div className="p-10 text-center bg-slate-900/60 border border-slate-800 rounded-2xl space-y-4 max-w-lg mx-auto shadow-xl font-sans my-6 animate-fade-in">
+          <div className="w-12 h-12 rounded-2xl bg-slate-800/90 text-cyan-400 flex items-center justify-center mx-auto border border-slate-700 shadow-md">
+            <Camera className="w-6 h-6" />
+          </div>
+          <div className="space-y-1.5">
+            <h3 className="text-sm font-bold text-slate-100 font-display uppercase tracking-wider">
+              No Cameras Connected
+            </h3>
+            <p className="text-xs text-slate-400 font-mono leading-relaxed">
+              No cameras connected. Add a camera in Cameras, or enable Developer tools to analyze an uploaded video.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+            <button
+              onClick={() => navigate("/cameras")}
+              className="px-4 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs font-mono transition shadow-lg"
+            >
+              Add Camera in Cameras
+            </button>
+            <button
+              onClick={() => {
+                if (!devToolsEnabled) setDevToolsEnabled(true);
+                navigate("/analyze");
+              }}
+              className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-semibold text-xs font-mono transition"
+            >
+              {devToolsEnabled ? "Go to Analyze Studio" : "Enable Developer Tools & Analyze"}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div
+          className={`grid gap-4 ${
+            wallLayout === "1"
+              ? "grid-cols-1"
+              : wallLayout === "2"
+              ? "grid-cols-1 lg:grid-cols-2"
+              : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 xl:grid-cols-4"
+          }`}
+        >
+          {(() => {
+            let activeRunningCount = 0;
+            return displayedCameras.map((camId, idx) => {
+              const cam = cameras.find((c) => c.id === camId);
+              const name = cam?.name || `Camera ${idx + 1} (${camId})`;
+              const telemetry = cameraTelemetry[camId] || null;
+              const isConfirmedAlert = telemetry && telemetry.confirmed_accidents > 0;
+              const isMaintained = telemetry && telemetry.zones?.some((z) => z.status === "MAINTAINED");
+              const isSelected = idx === selectedTileIndex;
 
-            const explicitlyPaused = Boolean(pausedFeeds[camId]);
-            let isPaused = explicitlyPaused;
-            if (!explicitlyPaused) {
-              if (activeRunningCount < maxActiveFeeds) {
-                activeRunningCount++;
-                isPaused = false;
-              } else {
-                isPaused = true;
+              const explicitlyPaused = Boolean(pausedFeeds[camId]);
+              let isPaused = explicitlyPaused;
+              if (!explicitlyPaused) {
+                if (activeRunningCount < maxActiveFeeds) {
+                  activeRunningCount++;
+                  isPaused = false;
+                } else {
+                  isPaused = true;
+                }
               }
-            }
 
-            return (
-              <CameraTile
-                key={camId}
-                cameraId={camId}
-                name={name}
-                isSelected={isSelected}
-                isConfirmedAlert={isConfirmedAlert}
-                isMaintained={isMaintained}
-                telemetry={telemetry}
-                isMock={isMock}
-                isPaused={isPaused}
-                onTogglePause={() => togglePauseFeed(camId)}
-                onClick={() => setSelectedTileIndex(idx)}
-                onDoubleClick={() => {
-                  setActiveCameraId(camId);
-                  navigate(`/camera/${camId}`);
-                }}
-              />
-            );
-          });
-        })()}
-      </div>
+              return (
+                <CameraTile
+                  key={camId}
+                  cameraId={camId}
+                  name={name}
+                  isSelected={isSelected}
+                  isConfirmedAlert={isConfirmedAlert}
+                  isMaintained={isMaintained}
+                  telemetry={telemetry}
+                  isMock={isMock}
+                  isPaused={isPaused}
+                  onTogglePause={() => togglePauseFeed(camId)}
+                  onClick={() => setSelectedTileIndex(idx)}
+                  onDoubleClick={() => {
+                    setActiveCameraId(camId);
+                    navigate(`/camera/${camId}`);
+                  }}
+                />
+              );
+            });
+          })()}
+        </div>
+      )}
     </div>
   );
 };
