@@ -1,13 +1,15 @@
-import React, { useEffect, useRef, useState } from "react";
-import { Outlet, NavLink, useLocation } from "react-router-dom";
+import React, { useState, useEffect, useMemo, useRef } from "react";
+import { Outlet, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
+import { motion, AnimatePresence } from "framer-motion";
 import { useSessionStore } from "../store/useSessionStore";
+import { useShallow } from "zustand/react/shallow";
 import { api } from "../api/client";
 import { AlertStreamStatus, connectAlertStream } from "../api/alertStream";
 import { playAlertChime } from "../utils/audio";
 import { showSystemNotification } from "../utils/notifications";
-
 import {
+  Shield,
   Monitor,
   Eye,
   AlertCircle,
@@ -17,33 +19,38 @@ import {
   Bell,
   Volume2,
   VolumeX,
-  Moon,
-  Sun,
-  Shield,
-  Sparkles,
   Command,
   HelpCircle,
-  Clock,
-  Cpu,
+  Moon,
+  Sun,
   Map as MapIcon,
+  Cpu,
+  Clock,
+  Sparkles,
   FlaskConical,
+  Menu,
+  X,
+  PanelLeftClose,
+  PanelLeft,
 } from "lucide-react";
 
-import { AlertDrawer } from "./AlertDrawer";
+import {
+  RadarStatusRing,
+  AmbientMeshBackground,
+  Tooltip,
+  Badge,
+  Kbd,
+} from "./ui";
 import { ToastContainer } from "./ToastContainer";
+import { AlertDrawer } from "./AlertDrawer";
 import { CommandPalette } from "./CommandPalette";
 import { KeyboardHelpModal } from "./KeyboardHelpModal";
-import { AmbientMeshBackground } from "./ui/AmbientMeshBackground";
-import { RadarStatusRing } from "./ui/RadarStatusRing";
 import { PerformanceOverlay } from "./dev/PerformanceOverlay";
-import { perfMonitor } from "../utils/perfMonitor";
-import { useShallow } from "zustand/react/shallow";
-import { motion } from "framer-motion";
 
 export const AppShell: React.FC = () => {
-  perfMonitor.recordAppShellRender();
   const { t, i18n } = useTranslation();
   const location = useLocation();
+  const navigate = useNavigate();
 
   const {
     theme,
@@ -63,6 +70,7 @@ export const AppShell: React.FC = () => {
     effectsQuality,
     setEffectsQuality,
     devToolsEnabled,
+    tileCameras,
   } = useSessionStore(
     useShallow((s) => ({
       theme: s.theme,
@@ -82,8 +90,28 @@ export const AppShell: React.FC = () => {
       effectsQuality: s.effectsQuality,
       setEffectsQuality: s.setEffectsQuality,
       devToolsEnabled: s.devToolsEnabled,
+      tileCameras: s.tileCameras,
     }))
   );
+
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("rad_sidebar_collapsed") === "true";
+    } catch {
+      return false;
+    }
+  });
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const toggleSidebarCollapse = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("rad_sidebar_collapsed", String(next));
+      } catch {}
+      return next;
+    });
+  };
 
   // Sync theme to root element
   useEffect(() => {
@@ -118,8 +146,14 @@ export const AppShell: React.FC = () => {
   const [systemInfo, setSystemInfo] = useState<{
     device: string;
     active_sessions: number;
-    inference_status: "not_initialized" | "loading" | "ready" | "failed";
-  } | null>(null);
+    inference_status?: "not_initialized" | "loading" | "ready" | "failed";
+    is_connected?: boolean;
+  }>({
+    device: "cpu",
+    active_sessions: 0,
+    inference_status: "ready",
+    is_connected: true,
+  });
   const [serviceStatus, setServiceStatus] = useState<"checking" | "online" | "offline">("checking");
   const [alertStreamStatus, setAlertStreamStatus] = useState<AlertStreamStatus>("connecting");
   const [incidentCountUnavailable, setIncidentCountUnavailable] = useState(false);
@@ -129,7 +163,7 @@ export const AppShell: React.FC = () => {
     isMutedRef.current = isMuted;
   }, [isMuted]);
 
-  // Update clocks every second
+  // Clocks
   useEffect(() => {
     const updateClocks = () => {
       const now = new Date();
@@ -141,19 +175,21 @@ export const AppShell: React.FC = () => {
     return () => clearInterval(interval);
   }, []);
 
-  // Poll system health & unreviewed incidents count
+  // Poll system status & incident count
   useEffect(() => {
     const fetchStatus = async () => {
       try {
+        const sys = await api.getSystemStatus();
         const sys = await api.getSystemStatus();
         setSystemInfo({
           device: sys.device,
           active_sessions: sys.active_sessions,
           inference_status: sys.inference_status,
+          is_connected: true,
         });
         setServiceStatus("online");
       } catch {
-        setSystemInfo(null);
+        setSystemInfo((prev) => ({ ...prev, is_connected: false }));
         setServiceStatus("offline");
       }
 
@@ -209,34 +245,56 @@ export const AppShell: React.FC = () => {
     items: NavItem[];
   }
 
-  const mainGroups: NavGroup[] = [
-    {
-      id: "surveillance",
-      label: t("nav.group_surveillance", "SURVEILLANCE"),
-      items: [
-        { to: "/", label: t("nav.live_wall", "Live Wall"), icon: <Monitor className="w-4 h-4" /> },
-        { to: "/map", label: t("nav.map", "Tactical Map"), icon: <MapIcon className="w-4 h-4" /> },
-        { to: `/camera/${activeCameraId}`, label: t("nav.focus_view", "Focus View"), icon: <Eye className="w-4 h-4" /> },
-      ],
-    },
-    {
-      id: "incidents",
-      label: t("nav.group_incidents", "INCIDENTS"),
-      items: [
-        { to: "/incidents", label: t("nav.review_queue", "Incident Queue"), icon: <AlertCircle className="w-4 h-4" />, badge: unreviewedCount },
-        { to: "/analytics", label: t("nav.analytics", "Traffic Intel"), icon: <BarChart3 className="w-4 h-4" /> },
-      ],
-    },
-  ];
-
-  const adminGroup: NavGroup = {
-    id: "admin",
-    label: t("nav.group_admin", "ADMINISTRATION"),
-    items: [
-      { to: "/cameras", label: t("nav.cameras", "Cameras"), icon: <Camera className="w-4 h-4" /> },
-      { to: "/settings", label: t("nav.settings", "Settings"), icon: <Settings className="w-4 h-4" /> },
+  const mainGroups: NavGroup[] = useMemo(
+    () => [
+      {
+        id: "surveillance",
+        label: t("nav.group_surveillance", "SURVEILLANCE"),
+        items: [
+          { to: "/", label: t("nav.live_wall", "Live Wall"), icon: <Monitor className="w-4 h-4" /> },
+          { to: "/map", label: t("nav.map", "Tactical Map"), icon: <MapIcon className="w-4 h-4" /> },
+          { to: `/camera/${activeCameraId}`, label: t("nav.focus_view", "Focus View"), icon: <Eye className="w-4 h-4" /> },
+        ],
+      },
+      {
+        id: "incidents",
+        label: t("nav.group_incidents", "INCIDENTS"),
+        items: [
+          { to: "/incidents", label: t("nav.review_queue", "Incident Queue"), icon: <AlertCircle className="w-4 h-4" />, badge: unreviewedCount },
+          { to: "/analytics", label: t("nav.analytics", "Traffic Intel"), icon: <BarChart3 className="w-4 h-4" /> },
+        ],
+      },
     ],
-  };
+    [activeCameraId, t, unreviewedCount]
+  );
+
+  const adminGroup: NavGroup = useMemo(
+    () => ({
+      id: "admin",
+      label: t("nav.group_admin", "ADMINISTRATION"),
+      items: [
+        { to: "/cameras", label: t("nav.cameras", "Cameras"), icon: <Camera className="w-4 h-4" /> },
+        { to: "/settings", label: t("nav.settings", "Settings"), icon: <Settings className="w-4 h-4" /> },
+      ],
+    }),
+    [t]
+  );
+
+  // Dynamic context breadcrumb line
+  const breadcrumbText = useMemo(() => {
+    const p = location.pathname;
+    if (p === "/") return "SURVEILLANCE / LIVE WALL";
+    if (p === "/map") return "SURVEILLANCE / TACTICAL GIS MAP";
+    if (p.startsWith("/camera")) return `SURVEILLANCE / FOCUS VIEW [${activeCameraId.toUpperCase()}]`;
+    if (p.startsWith("/incidents")) return "INCIDENT RESPONSE / QUEUE & EVIDENCE";
+    if (p === "/analytics") return "INTEL & ANOMALY / TRAFFIC ANALYTICS";
+    if (p === "/cameras") return "ADMIN / SENSOR TOPOLOGY";
+    if (p === "/settings") return "ADMIN / SYSTEM CONFIGURATION";
+    if (p.startsWith("/analyze")) return "LAB / VIDEO INGESTION";
+    if (p.startsWith("/compare")) return "LAB / A-B MODEL COMPARISON";
+    if (p.startsWith("/evaluation")) return "LAB / BENCHMARK EVALUATION";
+    return "SURVEILLANCE NODE";
+  }, [location.pathname, activeCameraId]);
 
   const isDevToolRoute = ["/analyze", "/compare", "/evaluation"].some(
     (p) => location.pathname === p || location.pathname.startsWith(`${p}/`)
@@ -246,83 +304,124 @@ export const AppShell: React.FC = () => {
     <div
       className={`min-h-screen flex flex-col font-sans transition-colors duration-200 relative ${
         theme === "dark"
-          ? "bg-slate-950 text-slate-100"
+          ? "bg-[var(--bg-app)] text-slate-100"
           : theme === "high-contrast"
           ? "bg-black text-white"
-          : "bg-slate-100 text-slate-900"
+          : "bg-slate-50 text-slate-900"
       }`}
     >
-      {/* Dynamic Ambient Mesh & Grid Background */}
+      {/* Background Mesh and Subtle Grid */}
       <AmbientMeshBackground />
 
-      {/* Top Bar */}
-      <header className={`border-b border-slate-800 sticky top-0 z-30 px-3 sm:px-6 py-2.5 flex items-center justify-between gap-4 shadow-xl relative overflow-hidden ${
-        effectsQuality === "high" ? "bg-slate-950/85 backdrop-blur-xl" : "bg-slate-950"
-      }`}>
-        {/* Subtle Scanlines Overlay */}
-        <div className="absolute inset-0 scanlines opacity-15 pointer-events-none" />
+      {/* Slim Consistent Page Header */}
+      <header
+        className={`border-b border-[var(--border-subtle)] sticky top-0 z-30 px-3 sm:px-6 py-2.5 flex items-center justify-between gap-3 shadow-lg relative overflow-hidden ${
+          effectsQuality === "high"
+            ? "bg-surface/85 backdrop-blur-xl"
+            : "bg-surface/95"
+        }`}
+      >
+        <div className="absolute inset-0 scanlines opacity-10 pointer-events-none" />
 
-        <div className="flex items-center gap-3 relative z-10">
+        {/* Brand & Context Breadcrumb */}
+        <div className="flex items-center gap-3 relative z-10 min-w-0">
+          <button
+            onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+            className="sm:hidden p-1.5 rounded-lg border border-[var(--border-base)] text-slate-300 hover:text-white"
+            title="Toggle Mobile Navigation"
+          >
+            {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
+          </button>
+
           <RadarStatusRing status={
-            serviceStatus === "offline" || systemInfo?.inference_status === "failed"
+            unreviewedCount > 0
+              ? "critical"
+              : serviceStatus === "offline" || systemInfo?.inference_status === "failed"
               ? "warning"
-              : serviceStatus === "online" && systemInfo?.inference_status === "ready"
+              : serviceStatus === "online"
               ? "normal"
               : "idle"
           }>
-            <div className="p-2 rounded-xl bg-gradient-to-br from-cyan-500 to-blue-700 text-slate-950 shadow-[0_0_15px_rgba(0,240,255,0.4)]">
+            <div className="p-2 rounded-xl bg-gradient-to-br from-cyan-500 to-blue-700 text-slate-950 shadow-[0_0_15px_rgba(0,240,255,0.4)] shrink-0">
               <Shield className="w-4 h-4 fill-slate-950 stroke-slate-950" />
             </div>
           </RadarStatusRing>
-          <div>
+
+          <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <h1 className="text-xs sm:text-sm font-extrabold font-display tracking-wider uppercase text-slate-100">
+              <h1 className="text-xs sm:text-sm font-extrabold font-display tracking-wider uppercase text-slate-100 truncate">
                 {t("app_title")}
               </h1>
               {isMock && (
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-black tracking-wider bg-amber-950 text-amber-300 border border-amber-600 animate-pulse">
-                  MOCK DATA
-                </span>
+                <Badge variant="warning" size="sm" pulse>
+                  MOCK
+                </Badge>
               )}
             </div>
-            <p className="text-[10px] text-slate-400 font-mono hidden md:block">
-              {t("app_subtitle")}
-            </p>
-            <span
-              role="status"
-              aria-live="polite"
-              className={`text-[10px] font-mono ${
-                serviceStatus === "online" && systemInfo?.inference_status === "ready"
-                  ? "text-emerald-400"
-                  : serviceStatus === "offline" || systemInfo?.inference_status === "failed"
-                  ? "text-amber-300"
-                  : "text-slate-400"
-              }`}
-            >
-              {serviceStatus === "online"
-                ? `Backend online · Inference ${systemInfo?.inference_status?.replace(/_/g, " ") || "unknown"} · Alerts ${alertStreamStatus}${incidentCountUnavailable ? " · Alert count unavailable" : ""}`
-                : serviceStatus === "offline"
-                ? "Backend unavailable · Alerts reconnecting"
-                : "Connecting to backend…"}
-            </span>
+            <div className="flex items-center gap-1.5 text-[10px] text-slate-400 font-mono tracking-wider truncate">
+              <span className="text-[var(--accent-primary)] font-bold shrink-0">{breadcrumbText}</span>
+              <span className="text-slate-600 hidden md:inline">•</span>
+              <span
+                role="status"
+                aria-live="polite"
+                className={`hidden md:inline ${
+                  serviceStatus === "online" && systemInfo?.inference_status === "ready"
+                    ? "text-emerald-400"
+                    : serviceStatus === "offline" || systemInfo?.inference_status === "failed"
+                    ? "text-amber-300"
+                    : "text-slate-400"
+                }`}
+              >
+                {serviceStatus === "online"
+                  ? `Connected · Inference ${systemInfo?.inference_status?.replace(/_/g, " ") || "ready"} · Alerts ${alertStreamStatus}${incidentCountUnavailable ? " · Count unavailable" : ""}`
+                  : serviceStatus === "offline"
+                  ? "Backend unavailable · Alerts reconnecting"
+                  : "Connecting…"}
+              </span>
+            </div>
           </div>
         </div>
 
-        {/* Global Controls & Tools */}
-        <div className="flex items-center gap-1.5 sm:gap-2 text-xs relative z-10">
-          {/* Visual Effects Quality Toggle */}
+        {/* Global Telemetry Cluster & Action Controls */}
+        <div className="flex items-center gap-1.5 sm:gap-2 text-xs relative z-10 shrink-0">
+          {/* Status Cluster: Engine & Feeds */}
+          <div className="hidden lg:flex items-center gap-2 px-2.5 py-1 rounded-xl bg-slate-900/60 dark:bg-slate-950/80 border border-slate-800 text-[11px] font-mono">
+            <div className="flex items-center gap-1.5">
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  serviceStatus === "online" ? "bg-emerald-400 animate-pulse" : "bg-rose-500"
+                }`}
+              />
+              <span className="text-slate-300 uppercase font-bold">
+                {serviceStatus === "offline" ? "OFFLINE" : systemInfo.device}
+              </span>
+            </div>
+            <span className="text-slate-600">•</span>
+            <div className="text-slate-400">
+              <span className="text-slate-200 font-bold">{tileCameras.length}</span> Cams
+            </div>
+            <span className="text-slate-600">•</span>
+            <div className="text-slate-400">
+              <span className="text-slate-200 font-bold">
+                {serviceStatus === "offline" ? "0" : systemInfo.active_sessions}
+              </span>
+              /4 Stream
+            </div>
+          </div>
+
+          {/* Quick Action: Effects Mode Cycle */}
           <button
             onClick={() => {
               const next = effectsQuality === "high" ? "low" : effectsQuality === "low" ? "off" : "high";
               setEffectsQuality(next);
             }}
-            className="px-2 py-1 rounded-lg border border-slate-700 bg-slate-800/90 text-[11px] font-mono font-bold text-cyan-300 hover:text-white hover:border-cyan-500/50 flex items-center gap-1.5 transition shadow-sm"
-            title={`Visual Effects Mode: ${effectsQuality.toUpperCase()}. Click to cycle (High / Low / Off)`}
+            className="px-2.5 py-1 rounded-lg border border-[var(--border-base)] bg-slate-800/80 hover:bg-slate-800 text-[11px] font-mono font-bold text-cyan-300 hover:text-white transition shadow-sm flex items-center gap-1.5"
+            title={`Effects Quality: ${effectsQuality.toUpperCase()}. Click to cycle.`}
           >
             <span
               className={`w-1.5 h-1.5 rounded-full ${
                 effectsQuality === "high"
-                  ? "bg-cyan-400 animate-pulse shadow-[0_0_6px_rgba(0,240,255,0.8)]"
+                  ? "bg-cyan-400 animate-pulse"
                   : effectsQuality === "low"
                   ? "bg-amber-400"
                   : "bg-slate-500"
@@ -331,70 +430,75 @@ export const AppShell: React.FC = () => {
             <span>FX: {effectsQuality.toUpperCase()}</span>
           </button>
 
-          {/* Command Palette Trigger */}
-          <button
-            onClick={() => setCommandPaletteOpen(true)}
-            className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-800/80 border border-slate-700 text-slate-300 hover:text-white hover:border-cyan-500/40 transition"
-            title="Open Command Palette (⌘K)"
-          >
-            <Command className="w-3.5 h-3.5 text-slate-400" />
-            <span className="text-[11px] font-mono">⌘K</span>
-          </button>
+          {/* Quick Action: Command Palette (⌘K) */}
+          <Tooltip content="Command Palette (⌘K)">
+            <button
+              onClick={() => setCommandPaletteOpen(true)}
+              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-800/80 border border-[var(--border-base)] text-slate-300 hover:text-white transition"
+            >
+              <Command className="w-3.5 h-3.5 text-slate-400" />
+              <Kbd size="sm">⌘K</Kbd>
+            </button>
+          </Tooltip>
 
-          {/* Keyboard Map Trigger */}
-          <button
-            onClick={() => setKeyboardHelpOpen(true)}
-            className="p-1.5 rounded-lg bg-slate-800/80 border border-slate-700 text-slate-400 hover:text-white transition"
-            title="Keyboard Shortcuts Map (?)"
-          >
-            <HelpCircle className="w-4 h-4" />
-          </button>
+          {/* Alert Drawer Trigger */}
+          <Tooltip content="Unreviewed Incident Alerts">
+            <button
+              onClick={() => setAlertDrawerOpen(true)}
+              className="relative p-1.5 rounded-lg bg-slate-800/80 border border-[var(--border-base)] text-slate-300 hover:text-white transition"
+            >
+              <Bell className="w-4 h-4" />
+              {unreviewedCount > 0 && (
+                <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-rose-600 text-white font-mono text-[9px] font-black flex items-center justify-center animate-ping">
+                  {unreviewedCount > 9 ? "9+" : unreviewedCount}
+                </span>
+              )}
+            </button>
+          </Tooltip>
 
-          {/* Alert Bell */}
-          <button
-            onClick={() => setAlertDrawerOpen(true)}
-            className="relative p-1.5 rounded-lg bg-slate-800/80 border border-slate-700 text-slate-300 hover:text-white transition"
-            title="Open Unreviewed Alerts Drawer"
-          >
-            <Bell className="w-4 h-4" />
-            {unreviewedCount > 0 && (
-              <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-rose-600 text-white font-mono text-[9px] font-black flex items-center justify-center animate-ping">
-                {unreviewedCount > 9 ? "9+" : unreviewedCount}
-              </span>
-            )}
-          </button>
+          {/* Keyboard Help */}
+          <Tooltip content="Keyboard Shortcuts (?)">
+            <button
+              onClick={() => setKeyboardHelpOpen(true)}
+              className="p-1.5 rounded-lg bg-slate-800/80 border border-[var(--border-base)] text-slate-400 hover:text-white transition"
+            >
+              <HelpCircle className="w-4 h-4" />
+            </button>
+          </Tooltip>
 
           {/* Audio Chime Mute */}
-          <button
-            onClick={toggleMute}
-            className={`p-1.5 rounded-lg border transition ${
-              isMuted
-                ? "bg-slate-800 text-slate-500 border-slate-700"
-                : "bg-emerald-950/60 text-emerald-300 border-emerald-700"
-            }`}
-            title={isMuted ? "Alarm sound is muted" : "Alarm sound is active"}
-          >
-            {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-          </button>
+          <Tooltip content={isMuted ? "Unmute Alarm Chime" : "Mute Alarm Chime"}>
+            <button
+              onClick={toggleMute}
+              className={`p-1.5 rounded-lg border transition ${
+                isMuted
+                  ? "bg-slate-800 text-slate-500 border-slate-700"
+                  : "bg-emerald-950/60 text-emerald-300 border-emerald-700"
+              }`}
+            >
+              {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+            </button>
+          </Tooltip>
 
-          {/* Mock Mode Toggle */}
-          <button
-            onClick={() => setIsMock(!isMock)}
-            className={`p-1.5 rounded-lg border text-xs font-semibold flex items-center gap-1 transition ${
-              isMock
-                ? "bg-amber-950 text-amber-300 border-amber-600 shadow-[0_0_10px_rgba(245,158,11,0.3)]"
-                : "bg-slate-800 text-slate-400 border-slate-700 hover:text-slate-200"
-            }`}
-            title="Toggle Standalone Mock Mode"
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-          </button>
+          {/* Standalone Mock Toggle */}
+          <Tooltip content="Toggle Standalone Mock Mode">
+            <button
+              onClick={() => setIsMock(!isMock)}
+              className={`p-1.5 rounded-lg border text-xs transition ${
+                isMock
+                  ? "bg-amber-950 text-amber-300 border-amber-600"
+                  : "bg-slate-800 text-slate-400 border-slate-700 hover:text-slate-200"
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+            </button>
+          </Tooltip>
 
           {/* Language Toggle */}
           <button
             onClick={() => i18n.changeLanguage(i18n.language === "en" ? "hi" : "en")}
-            className="px-2 py-1 rounded-lg border border-slate-700 bg-slate-800 text-[11px] font-bold text-slate-300 hover:text-white"
-            title="Toggle Language (English / Hindi)"
+            className="px-2 py-1 rounded-lg border border-[var(--border-base)] bg-slate-800 text-[11px] font-bold text-slate-300 hover:text-white"
+            title="Toggle Language"
           >
             {i18n.language === "en" ? "हिन्दी" : "EN"}
           </button>
@@ -402,7 +506,7 @@ export const AppShell: React.FC = () => {
           {/* Theme Selector */}
           <button
             onClick={() => setTheme(theme === "dark" ? "light" : theme === "light" ? "high-contrast" : "dark")}
-            className="p-1.5 rounded-lg border border-slate-700 bg-slate-800 text-slate-300 hover:text-white"
+            className="p-1.5 rounded-lg border border-[var(--border-base)] bg-slate-800 text-slate-300 hover:text-white"
             title={`Current theme: ${theme}. Click to switch.`}
           >
             {theme === "dark" ? <Sun className="w-4 h-4 text-amber-300" /> : <Moon className="w-4 h-4 text-slate-400" />}
@@ -410,44 +514,88 @@ export const AppShell: React.FC = () => {
         </div>
       </header>
 
-      {/* Main Body with Left Nav & Content */}
+      {/* Main Workspace Frame */}
       <div className="flex-1 flex overflow-hidden relative z-10">
-        {/* Left Navigation */}
-        <aside className={`w-14 sm:w-56 border-r border-slate-800 flex flex-col justify-between py-3 px-2 sm:px-3 shadow-2xl ${
-          effectsQuality === "high" ? "bg-slate-950/70 backdrop-blur-xl" : "bg-slate-950"
-        }`}>
-          <div className="flex-1 overflow-y-auto space-y-3 pr-0.5 custom-scrollbar">
+        {/* Left Navigation Sidebar */}
+        <aside
+          className={`hidden sm:flex flex-col justify-between py-3 px-2 sm:px-3 border-r border-[var(--border-subtle)] shadow-xl transition-all duration-200 ${
+            sidebarCollapsed ? "w-16" : "w-56"
+          } ${effectsQuality === "high" ? "bg-surface/80 backdrop-blur-xl" : "bg-surface/95"}`}
+        >
+          <div className="flex-1 overflow-y-auto space-y-4 pr-0.5 custom-scrollbar">
+            {/* Collapse / Expand Toggle Button */}
+            <div className="flex items-center justify-between px-2 pb-1">
+              {!sidebarCollapsed && (
+                <span className="text-[10px] font-mono font-bold tracking-wider text-slate-500 uppercase">
+                  Navigation
+                </span>
+              )}
+              <button
+                onClick={toggleSidebarCollapse}
+                className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-slate-800/80 transition ml-auto"
+                title={sidebarCollapsed ? "Expand Sidebar" : "Collapse Sidebar"}
+              >
+                {sidebarCollapsed ? <PanelLeft className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
+              </button>
+            </div>
+
+            {/* Nav Groups */}
             {mainGroups.map((group) => (
               <div key={group.id} className="space-y-1">
-                <div className="hidden sm:flex items-center justify-between px-3 pt-1.5 pb-1 text-[10px] font-mono font-bold tracking-wider text-slate-500 uppercase">
-                  <span>{group.label}</span>
-                </div>
-                <div className="sm:hidden border-t border-slate-800/80 my-1" />
+                {!sidebarCollapsed ? (
+                  <div className="flex items-center justify-between px-3 pt-1.5 pb-1 text-[10px] font-mono font-bold tracking-wider text-slate-500 uppercase">
+                    <span>{group.label}</span>
+                  </div>
+                ) : (
+                  <div className="border-t border-slate-800/80 my-1 mx-1" />
+                )}
+
                 <nav className="space-y-0.5">
                   {group.items.map((item) => {
-                    const isActive = location.pathname === item.to || (item.to.startsWith("/camera") && location.pathname.startsWith("/camera"));
-                    return (
+                    const isActive =
+                      location.pathname === item.to ||
+                      (item.to.startsWith("/camera") && location.pathname.startsWith("/camera"));
+
+                    const navLinkContent = (
                       <NavLink
                         key={item.to}
                         to={item.to}
-                        className={`flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold font-display tracking-wide uppercase transition-all duration-200 ${
+                        className={`relative flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold font-display tracking-wide uppercase transition-all duration-150 ${
                           isActive
-                            ? "bg-cyan-500/15 text-cyan-300 border border-cyan-400/40 shadow-[0_0_15px_rgba(0,240,255,0.25)] font-bold"
-                            : "text-slate-400 hover:text-slate-200 hover:bg-slate-900/60 border border-transparent"
+                            ? "text-[var(--accent-primary)] font-bold shadow-[0_0_15px_rgba(0,240,255,0.18)]"
+                            : "text-slate-400 hover:text-slate-100 hover:bg-slate-900/60"
                         }`}
                       >
-                        <div className="flex items-center gap-3">
-                          <span className={isActive ? "text-cyan-400 drop-shadow-[0_0_8px_rgba(0,240,255,0.6)]" : ""}>
+                        {/* Gliding Active Indicator Background */}
+                        {isActive && (
+                          <motion.div
+                            layoutId="activeNavIndicator"
+                            className="absolute inset-0 bg-cyan-500/15 border border-cyan-400/40 rounded-xl"
+                            transition={{ type: "spring", stiffness: 400, damping: 32 }}
+                          />
+                        )}
+
+                        <div className="relative z-10 flex items-center gap-3">
+                          <span className={isActive ? "text-[var(--accent-primary)]" : ""}>
                             {item.icon}
                           </span>
-                          <span className="hidden sm:inline">{item.label}</span>
+                          {!sidebarCollapsed && <span>{item.label}</span>}
                         </div>
-                        {item.badge !== undefined && item.badge > 0 && (
-                          <span className="hidden sm:inline-flex px-1.5 py-0.5 rounded-full text-[10px] font-mono font-black bg-rose-600 text-white">
+
+                        {!sidebarCollapsed && item.badge !== undefined && item.badge > 0 && (
+                          <span className="relative z-10 px-1.5 py-0.5 rounded-full text-[10px] font-mono font-black bg-rose-600 text-white animate-pulse">
                             {item.badge}
                           </span>
                         )}
                       </NavLink>
+                    );
+
+                    return sidebarCollapsed ? (
+                      <Tooltip key={item.to} content={item.label} position="right">
+                        {navLinkContent}
+                      </Tooltip>
+                    ) : (
+                      navLinkContent
                     );
                   })}
                 </nav>
@@ -456,44 +604,121 @@ export const AppShell: React.FC = () => {
           </div>
 
           {/* Administration Section pinned at bottom */}
-          <div className="pt-2 border-t border-slate-800/80 space-y-1 shrink-0">
-            <div className="hidden sm:block px-3 pt-1 pb-1 text-[10px] font-mono font-bold tracking-wider text-slate-500 uppercase">
-              {adminGroup.label}
-            </div>
-            <div className="sm:hidden border-t border-slate-800/80 my-1" />
+          <div className="pt-2 border-t border-[var(--border-subtle)] space-y-1 shrink-0">
+            {!sidebarCollapsed ? (
+              <div className="px-3 pt-1 pb-1 text-[10px] font-mono font-bold tracking-wider text-slate-500 uppercase">
+                {adminGroup.label}
+              </div>
+            ) : (
+              <div className="border-t border-slate-800/80 my-1 mx-1" />
+            )}
+
             <nav className="space-y-0.5">
               {adminGroup.items.map((item) => {
                 const isActive = location.pathname === item.to;
-                return (
+                const adminLinkContent = (
                   <NavLink
                     key={item.to}
                     to={item.to}
-                    className={`flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-semibold font-display tracking-wide uppercase transition-all duration-200 ${
+                    className={`relative flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-semibold font-display tracking-wide uppercase transition-all duration-150 ${
                       isActive
-                        ? "bg-cyan-500/15 text-cyan-300 border border-cyan-400/40 shadow-[0_0_15px_rgba(0,240,255,0.25)] font-bold"
-                        : "text-slate-400 hover:text-slate-200 hover:bg-slate-900/60 border border-transparent"
+                        ? "text-[var(--accent-primary)] font-bold shadow-[0_0_15px_rgba(0,240,255,0.18)]"
+                        : "text-slate-400 hover:text-slate-100 hover:bg-slate-900/60"
                     }`}
                   >
-                    <span className={isActive ? "text-cyan-400 drop-shadow-[0_0_8px_rgba(0,240,255,0.6)]" : ""}>
+                    {isActive && (
+                      <motion.div
+                        layoutId="activeNavIndicator"
+                        className="absolute inset-0 bg-cyan-500/15 border border-cyan-400/40 rounded-xl"
+                        transition={{ type: "spring", stiffness: 400, damping: 32 }}
+                      />
+                    )}
+                    <span className={`relative z-10 ${isActive ? "text-[var(--accent-primary)]" : ""}`}>
                       {item.icon}
                     </span>
-                    <span className="hidden sm:inline">{item.label}</span>
+                    {!sidebarCollapsed && <span className="relative z-10">{item.label}</span>}
                   </NavLink>
+                );
+
+                return sidebarCollapsed ? (
+                  <Tooltip key={item.to} content={item.label} position="right">
+                    {adminLinkContent}
+                  </Tooltip>
+                ) : (
+                  adminLinkContent
                 );
               })}
             </nav>
 
-            <div className="hidden sm:block mt-2 p-2.5 rounded-xl bg-slate-950/80 border border-slate-800 text-[10px] text-slate-500 font-mono shadow-inner">
-              <div className="text-cyan-400 font-bold tracking-wider">COMMAND NODE 01</div>
-              <div className="text-slate-400 mt-0.5">Press ? for shortcuts</div>
-            </div>
+            {!sidebarCollapsed && (
+              <div className="mt-2 p-2.5 rounded-xl bg-slate-950/80 border border-slate-800 text-[10px] text-slate-500 font-mono shadow-inner">
+                <div className="text-[var(--accent-primary)] font-bold tracking-wider">COMMAND NODE 01</div>
+                <div className="text-slate-400 mt-0.5 flex items-center justify-between">
+                  <span>Press ? for keys</span>
+                  <Kbd size="sm">?</Kbd>
+                </div>
+              </div>
+            )}
           </div>
         </aside>
 
-        {/* Content View with Page Transition */}
-        <main className={`flex-1 overflow-y-auto ${density === "compact" ? "p-2 sm:p-4" : "p-4 sm:p-6"}`}>
+        {/* Mobile Slide-down Navigation Menu */}
+        <AnimatePresence>
+          {mobileMenuOpen && (
+            <motion.div
+              initial={{ opacity: 0, y: -20 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -20 }}
+              className="sm:hidden absolute inset-x-0 top-0 z-40 bg-surface/95 backdrop-blur-xl border-b border-slate-800 p-4 space-y-4 shadow-2xl"
+            >
+              <div className="flex items-center justify-between pb-2 border-b border-slate-800">
+                <span className="text-xs font-mono font-bold uppercase text-slate-400">Navigation Menu</span>
+                <button onClick={() => setMobileMenuOpen(false)} className="p-1 text-slate-400">
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="space-y-3">
+                {[...mainGroups, adminGroup].map((group) => (
+                  <div key={group.id} className="space-y-1">
+                    <div className="text-[10px] font-mono font-bold text-slate-500 uppercase px-2">
+                      {group.label}
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {group.items.map((item) => (
+                        <button
+                          key={item.to}
+                          onClick={() => {
+                            setMobileMenuOpen(false);
+                            navigate(item.to);
+                          }}
+                          className={`flex items-center gap-2 p-2 rounded-lg text-xs font-semibold ${
+                            location.pathname === item.to
+                              ? "bg-cyan-500/20 text-cyan-300 border border-cyan-500/50"
+                              : "bg-slate-900/60 text-slate-300 border border-slate-800"
+                          }`}
+                        >
+                          {item.icon}
+                          <span className="truncate">{item.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Primary Page Canvas */}
+        <main
+          className={`flex-1 overflow-y-auto ${
+            density === "compact" ? "p-2 sm:p-4" : "p-3 sm:p-5 lg:p-6"
+          } custom-scrollbar`}
+        >
+          {/* Helper Banner for Lab Tools */}
           {isDevToolRoute && !devToolsEnabled && (
-            <div className="mb-4 px-3.5 py-2.5 bg-slate-900/95 border border-purple-500/50 text-purple-200 text-xs rounded-xl flex items-center justify-between shadow-lg font-mono animate-fade-in">
+            <div className="mb-4 px-3.5 py-2.5 bg-slate-900/95 dark:bg-slate-950/95 border border-purple-500/50 text-purple-200 text-xs rounded-xl flex items-center justify-between shadow-lg font-mono animate-fade-in max-w-7xl mx-auto">
               <div className="flex items-center gap-2">
                 <FlaskConical className="w-4 h-4 text-purple-400 shrink-0" />
                 <span>
@@ -508,11 +733,12 @@ export const AppShell: React.FC = () => {
               </NavLink>
             </div>
           )}
+
           <motion.div
             key={location.pathname}
-            initial={{ opacity: 0, y: 8 }}
+            initial={{ opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.22, ease: "easeOut" }}
+            transition={{ duration: 0.2, ease: "easeOut" }}
             className="w-full h-full"
           >
             <Outlet />
@@ -520,28 +746,36 @@ export const AppShell: React.FC = () => {
         </main>
       </div>
 
-      {/* Bottom Status Bar */}
-      <footer className="border-t border-slate-800 bg-slate-900/90 py-1.5 px-4 text-[11px] font-mono text-slate-400 flex flex-col sm:flex-row items-center justify-between gap-2 z-20">
+      {/* Refined Bottom Status Bar (Theme-aware, accessible) */}
+      <footer className="border-t border-[var(--border-subtle)] bg-surface/90 dark:bg-surface/95 py-2 px-4 text-[11px] font-mono text-slate-400 flex flex-col sm:flex-row items-center justify-between gap-2 z-20 shrink-0">
         <div className="flex items-center gap-4">
           <div className="flex items-center gap-1.5 text-slate-300">
             <Cpu className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Device: <span className="uppercase font-bold text-white">{systemInfo?.device || "unavailable"}</span></span>
+            <span>
+              Device:{" "}
+              <span className="uppercase font-bold text-slate-100">
+                {serviceStatus === "offline" ? "unavailable" : systemInfo.device || "cpu"}
+              </span>
+            </span>
           </div>
           <span>•</span>
-          <div>Active Concurrency: <span className="text-white font-bold">{systemInfo ? `${systemInfo.active_sessions}/4` : "unavailable"}</span></div>
-          <span>•</span>
-          <div className="text-slate-500 hidden md:block">
-            {t("disclaimer")}
+          <div>
+            Active Concurrency:{" "}
+            <span className="text-slate-100 font-bold">
+              {serviceStatus === "offline" ? "unavailable" : `${systemInfo.active_sessions}/4`}
+            </span>
           </div>
+          <span>•</span>
+          <div className="text-slate-500 hidden md:block">{t("disclaimer")}</div>
         </div>
 
         <div className="flex items-center gap-3 text-slate-400">
           <div className="flex items-center gap-1">
             <Clock className="w-3.5 h-3.5 text-slate-500" />
-            <span>{utcTime}</span>
+            <span className="tabular-nums">{utcTime}</span>
           </div>
           <span>•</span>
-          <span>{localTime}</span>
+          <span className="tabular-nums">{localTime}</span>
         </div>
       </footer>
 
