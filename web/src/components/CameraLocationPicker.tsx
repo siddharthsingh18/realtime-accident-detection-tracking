@@ -2,7 +2,15 @@ import React, { useEffect, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { CameraItem } from "../api/types";
-import { MAP_CONFIG } from "../config/mapConfig";
+import {
+  getSavedMapSettings,
+  getTileProviderConfig,
+  MAP_CONFIG,
+  MAP_PROVIDER_LABELS,
+  MapProvider,
+  saveProviderForSession,
+  TileFallbackController,
+} from "../config/mapConfig";
 import { CheckCircle2, AlertCircle } from "lucide-react";
 
 interface Props {
@@ -56,7 +64,14 @@ export function validateCoordinates(latStr: string, lngStr: string, headingStr: 
 export const CameraLocationPicker: React.FC<Props> = ({ camera, onSaveLocation }) => {
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapInstanceRef = useRef<L.Map | null>(null);
+  const tileLayerRef = useRef<L.TileLayer | null>(null);
+  const attributionControlRef = useRef<L.Control.Attribution | null>(null);
+  const attributionRef = useRef<string | null>(null);
   const markerRef = useRef<L.Marker | null>(null);
+  const [mapSettings] = useState(getSavedMapSettings);
+  const [activeProvider, setActiveProvider] = useState<MapProvider>(mapSettings.provider);
+  const fallbackControllerRef = useRef(new TileFallbackController(activeProvider));
+  const [fallbackNotice, setFallbackNotice] = useState<{ failed: MapProvider; active: MapProvider } | null>(null);
 
   const [latInput, setLatInput] = useState<string>(camera.lat !== null && camera.lat !== undefined ? String(camera.lat) : "");
   const [lngInput, setLngInput] = useState<string>(camera.lng !== null && camera.lng !== undefined ? String(camera.lng) : "");
@@ -86,15 +101,16 @@ export const CameraLocationPicker: React.FC<Props> = ({ camera, onSaveLocation }
 
       const map = L.map(mapContainerRef.current, {
         center: initialCenter as [number, number],
-        zoom: 14,
+        zoom: MAP_CONFIG.defaultZoom,
+        minZoom: MAP_CONFIG.minZoom,
+        maxZoom: 22,
         zoomControl: false,
         attributionControl: false,
       });
 
-      L.tileLayer(MAP_CONFIG.tileUrl, {
-        maxZoom: MAP_CONFIG.maxZoom,
-        subdomains: "abcd",
-      }).addTo(map);
+      attributionControlRef.current = L.control
+        .attribution({ position: "bottomleft", prefix: false })
+        .addTo(map);
 
       // Click to pick location
       map.on("click", (e: L.LeafletMouseEvent) => {
@@ -126,7 +142,44 @@ export const CameraLocationPicker: React.FC<Props> = ({ camera, onSaveLocation }
       markerRef.current.remove();
       markerRef.current = null;
     }
-  }, [camera]);
+  }, [camera, mapSettings]);
+
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    const attributionControl = attributionControlRef.current;
+    if (!map || !attributionControl) return;
+
+    if (tileLayerRef.current) {
+      tileLayerRef.current.removeFrom(map);
+      tileLayerRef.current = null;
+    }
+
+    const tileConfig = getTileProviderConfig(
+      activeProvider,
+      mapSettings.customTileUrl,
+      mapSettings.customAttribution
+    );
+    if (attributionRef.current) attributionControl.removeAttribution(attributionRef.current);
+    const attribution =
+      tileConfig?.attribution ??
+      (activeProvider === "grid" ? "Offline grid — no tile requests" : "Tile provider unavailable");
+    attributionControl.addAttribution(attribution);
+    attributionRef.current = attribution;
+    map.setMaxZoom(tileConfig?.options.maxZoom ?? 22);
+    if (!tileConfig) return;
+
+    const tileLayer = L.tileLayer(tileConfig.url, tileConfig.options);
+    tileLayer.on("tileload", () => fallbackControllerRef.current.recordSuccess(activeProvider));
+    tileLayer.on("tileerror", () => {
+      const nextProvider = fallbackControllerRef.current.recordFailure(activeProvider);
+      if (!nextProvider) return;
+      setFallbackNotice({ failed: activeProvider, active: nextProvider });
+      setActiveProvider(nextProvider);
+      saveProviderForSession(nextProvider);
+    });
+    tileLayer.addTo(map);
+    tileLayerRef.current = tileLayer;
+  }, [activeProvider, mapSettings]);
 
   // Clean up map on unmount
   useEffect(() => {
@@ -134,6 +187,9 @@ export const CameraLocationPicker: React.FC<Props> = ({ camera, onSaveLocation }
       if (mapInstanceRef.current) {
         mapInstanceRef.current.remove();
         mapInstanceRef.current = null;
+        tileLayerRef.current = null;
+        attributionControlRef.current = null;
+        attributionRef.current = null;
       }
     };
   }, []);
@@ -164,7 +220,24 @@ export const CameraLocationPicker: React.FC<Props> = ({ camera, onSaveLocation }
     <div className="space-y-3">
       {/* Interactive Leaflet Placement Map */}
       <div className="relative h-48 w-full rounded-xl overflow-hidden border border-slate-800 bg-slate-950">
-        <div ref={mapContainerRef} className="w-full h-full" />
+        {fallbackNotice && (
+          <div className="absolute left-2 right-2 top-2 z-[500] rounded border border-amber-600 bg-amber-950/95 px-2 py-1 text-[10px] text-amber-200">
+            {MAP_PROVIDER_LABELS[fallbackNotice.failed]} failed; using {MAP_PROVIDER_LABELS[fallbackNotice.active]}.{" "}
+            <button onClick={() => setFallbackNotice(null)} className="underline">Dismiss</button>
+          </div>
+        )}
+        <div
+          ref={mapContainerRef}
+          className="w-full h-full"
+          style={{
+            backgroundColor: "#0b1120",
+            backgroundImage:
+              activeProvider === "grid"
+                ? "linear-gradient(rgba(34, 211, 238, 0.18) 1px, transparent 1px), linear-gradient(90deg, rgba(34, 211, 238, 0.18) 1px, transparent 1px)"
+                : undefined,
+            backgroundSize: activeProvider === "grid" ? "40px 40px" : undefined,
+          }}
+        />
         <div className="absolute top-2 right-2 z-[400] bg-slate-900/90 border border-slate-700 px-2 py-1 rounded text-[10px] font-mono text-cyan-300 pointer-events-none">
           Click map to pin location
         </div>

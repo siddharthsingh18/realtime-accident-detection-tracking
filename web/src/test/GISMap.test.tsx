@@ -1,5 +1,12 @@
 import { describe, it, expect } from "vitest";
 import { validateCoordinates } from "../components/CameraLocationPicker";
+import {
+  escapeAttributionText,
+  getTileProviderConfig,
+  saveMapSettings,
+  TileFallbackController,
+  validateTileUrl,
+} from "../config/mapConfig";
 
 describe("GIS Coordinate and Heading Validation", () => {
   it("accepts valid latitude and longitude coordinates", () => {
@@ -147,5 +154,88 @@ describe("GIS Incident Time Filtering", () => {
   it("correctly filters incidents for 7d window", () => {
     const res = filterIncidentsByRange(mockIncidents, "7d", now);
     expect(res.map((x) => x.id)).toEqual(["inc_recent", "inc_yesterday", "inc_three_days"]);
+  });
+});
+
+describe("Map tile provider validation", () => {
+  it("accepts HTTPS templates with all XYZ placeholders", () => {
+    expect(validateTileUrl("https://tiles.example.com/{z}/{x}/{y}.png").valid).toBe(true);
+    expect(
+      validateTileUrl("https://{s}.tiles.example.com/{z}/{x}/{y}{r}.png").valid
+    ).toBe(true);
+  });
+
+  it.each([
+    "javascript:alert(1)/{z}/{x}/{y}",
+    "data:image/png;base64,abc/{z}/{x}/{y}",
+    "http://tiles.example.com/{z}/{x}/{y}.png",
+    "https://tiles.example.com/{z}/{x}/tile.png",
+    "https://user:password@tiles.example.com/{z}/{x}/{y}.png",
+  ])("rejects unsafe or incomplete URL %s", (url) => {
+    expect(validateTileUrl(url).valid).toBe(false);
+  });
+
+  it("escapes custom attribution before passing it to Leaflet", () => {
+    expect(escapeAttributionText('<img src=x onerror="run()">')).toBe(
+      "&lt;img src=x onerror=&quot;run()&quot;&gt;"
+    );
+  });
+
+  it("uses the documented OSM XYZ template and 256px tile size", () => {
+    const config = getTileProviderConfig("osm");
+    expect(config?.url).toBe("https://tile.openstreetmap.org/{z}/{x}/{y}.png");
+    expect(config?.options).toMatchObject({ tileSize: 256, maxNativeZoom: 19, maxZoom: 19 });
+    expect(config?.attribution).toContain("OpenStreetMap");
+  });
+
+  it("stores custom URLs in session storage unless permanent storage is requested", () => {
+    sessionStorage.clear();
+    localStorage.clear();
+    const settings = {
+      provider: "custom" as const,
+      customTileUrl: "https://tiles.example.com/{z}/{x}/{y}.png?token=sample",
+      customAttribution: "Example tiles",
+    };
+
+    saveMapSettings(settings, false);
+    expect(sessionStorage.getItem("map.customTileUrl")).toBe(settings.customTileUrl);
+    expect(localStorage.getItem("map.customTileUrl.device")).toBeNull();
+
+    saveMapSettings(settings, true);
+    expect(localStorage.getItem("map.customTileUrl.device")).toBe(settings.customTileUrl);
+  });
+});
+
+describe("Map tile fallback", () => {
+  it("does not switch providers after one failed tile", () => {
+    const fallback = new TileFallbackController("carto");
+    expect(fallback.recordFailure("carto")).toBeNull();
+    expect(fallback.currentProvider).toBe("carto");
+  });
+
+  it("falls back from the selected provider to OSM after repeated failures", () => {
+    const fallback = new TileFallbackController("carto");
+    fallback.recordFailure("carto");
+    fallback.recordFailure("carto");
+    expect(fallback.recordFailure("carto")).toBe("osm");
+    expect(fallback.currentProvider).toBe("osm");
+  });
+
+  it("falls back from OSM to the offline grid after repeated failures", () => {
+    const fallback = new TileFallbackController("osm");
+    fallback.recordFailure("osm");
+    fallback.recordFailure("osm");
+    expect(fallback.recordFailure("osm")).toBe("grid");
+    expect(fallback.currentProvider).toBe("grid");
+  });
+
+  it("does not switch back automatically after a successful tile", () => {
+    const fallback = new TileFallbackController("carto");
+    fallback.recordFailure("carto");
+    fallback.recordFailure("carto");
+    fallback.recordFailure("carto");
+    fallback.recordSuccess("osm");
+    expect(fallback.currentProvider).toBe("osm");
+    expect(fallback.recordFailure("carto")).toBeNull();
   });
 });

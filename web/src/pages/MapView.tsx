@@ -7,7 +7,19 @@ import { useSessionStore } from "../store/useSessionStore";
 import { useShallow } from "zustand/react/shallow";
 import { api } from "../api/client";
 import { CameraItem, IncidentItem } from "../api/types";
-import { MAP_CONFIG } from "../config/mapConfig";
+import {
+  getSavedMapSettings,
+  getTileProviderConfig,
+  isAvailableProvider,
+  MAP_CONFIG,
+  MAP_PROVIDER_LABELS,
+  MapProvider,
+  MapSettings,
+  saveMapSettings,
+  saveProviderForSession,
+  TileFallbackController,
+  validateTileUrl,
+} from "../config/mapConfig";
 import { GlassCard } from "../components/ui/GlassCard";
 
 import {
@@ -19,6 +31,8 @@ import {
   Radio,
   WifiOff,
   Compass,
+  Settings2,
+  X,
 } from "lucide-react";
 
 type TimeRangeFilter = "1h" | "24h" | "7d";
@@ -27,6 +41,9 @@ export const MapView: React.FC = () => {
   const navigate = useNavigate();
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapInstanceRef = useRef<L.Map | null>(null);
+  const tileLayerRef = useRef<L.TileLayer | null>(null);
+  const attributionControlRef = useRef<L.Control.Attribution | null>(null);
+  const attributionRef = useRef<string | null>(null);
   const markersLayerRef = useRef<L.LayerGroup | null>(null);
   const fovLayerRef = useRef<L.LayerGroup | null>(null);
   const incidentsLayerRef = useRef<L.LayerGroup | null>(null);
@@ -35,29 +52,55 @@ export const MapView: React.FC = () => {
   const [cameras, setCameras] = useState<CameraItem[]>([]);
   const [historicalIncidents, setHistoricalIncidents] = useState<IncidentItem[]>([]);
   const [timeFilter, setTimeFilter] = useState<TimeRangeFilter>("24h");
+  const [zoomLevel, setZoomLevel] = useState(MAP_CONFIG.defaultZoom);
   const [showCameras, setShowCameras] = useState(true);
   const [showIncidents, setShowIncidents] = useState(true);
   const [showFovCones, setShowFovCones] = useState(true);
   const [showHeatmap, setShowHeatmap] = useState(false);
-  const [isTileOffline, setIsTileOffline] = useState(false);
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(
+    () => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+  );
+  const [mapSettings, setMapSettings] = useState<MapSettings>(() => getSavedMapSettings());
+  const [activeProvider, setActiveProvider] = useState<MapProvider>(() => getSavedMapSettings().provider);
+  const fallbackControllerRef = useRef(new TileFallbackController(activeProvider));
+  const [fallbackNotice, setFallbackNotice] = useState<{ failed: MapProvider; active: MapProvider } | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [draftProvider, setDraftProvider] = useState<MapProvider>(activeProvider);
+  const [draftTileUrl, setDraftTileUrl] = useState(mapSettings.customTileUrl);
+  const [draftAttribution, setDraftAttribution] = useState(mapSettings.customAttribution);
+  const [rememberCustomOnDevice, setRememberCustomOnDevice] = useState(false);
+  const [settingsError, setSettingsError] = useState<string | null>(null);
 
   // Store subscriptions
   const {
     cameraTelemetry,
     cameraStatus,
     effectsQuality,
+    theme,
     setAlertDrawerOpen,
   } = useSessionStore(
     useShallow((s) => ({
       cameraTelemetry: s.cameraTelemetry,
       cameraStatus: s.cameraStatus,
       effectsQuality: s.effectsQuality,
+      theme: s.theme,
       setAlertDrawerOpen: s.setAlertDrawerOpen,
     }))
   );
 
   const isUserInteractingRef = useRef<boolean>(false);
   const lastEasedCameraRef = useRef<string | null>(null);
+  const allowMotion = effectsQuality !== "off" && !prefersReducedMotion;
+  const isLightTheme = theme === "light";
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const query = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const updatePreference = () => setPrefersReducedMotion(query.matches);
+    updatePreference();
+    query.addEventListener("change", updatePreference);
+    return () => query.removeEventListener("change", updatePreference);
+  }, []);
 
   // 1. Fetch Cameras and Historical Incidents
   const loadData = useCallback(async () => {
@@ -81,18 +124,13 @@ export const MapView: React.FC = () => {
   useEffect(() => {
     if (!mapContainerRef.current || mapInstanceRef.current) return;
 
-    const reduceMotion =
-      typeof window !== "undefined" &&
-      window.matchMedia &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-
     const map = L.map(mapContainerRef.current, {
       center: MAP_CONFIG.defaultCenter,
       zoom: MAP_CONFIG.defaultZoom,
       minZoom: MAP_CONFIG.minZoom,
-      maxZoom: MAP_CONFIG.maxZoom,
+      maxZoom: 22,
       zoomControl: false,
-      zoomAnimation: !reduceMotion && effectsQuality !== "off",
+      zoomAnimation: allowMotion,
       attributionControl: false,
     });
 
@@ -100,22 +138,9 @@ export const MapView: React.FC = () => {
     L.control.zoom({ position: "bottomright" }).addTo(map);
 
     // Custom attribution control on bottom left
-    L.control
+    attributionControlRef.current = L.control
       .attribution({ position: "bottomleft", prefix: false })
-      .addAttribution(MAP_CONFIG.attribution)
       .addTo(map);
-
-    // Dark Matter tile layer with fallback handler
-    const tileLayer = L.tileLayer(MAP_CONFIG.tileUrl, {
-      maxZoom: MAP_CONFIG.maxZoom,
-      subdomains: "abcd",
-    });
-
-    tileLayer.on("tileerror", () => {
-      setIsTileOffline(true);
-    });
-
-    tileLayer.addTo(map);
 
     // Layer groups for clean management
     fovLayerRef.current = L.layerGroup().addTo(map);
@@ -136,6 +161,7 @@ export const MapView: React.FC = () => {
       isUserInteractingRef.current = true;
     });
     map.on("zoomend", () => {
+      setZoomLevel(map.getZoom());
       setTimeout(() => {
         isUserInteractingRef.current = false;
       }, 3000);
@@ -146,8 +172,84 @@ export const MapView: React.FC = () => {
     return () => {
       map.remove();
       mapInstanceRef.current = null;
+      tileLayerRef.current = null;
+      attributionControlRef.current = null;
+      attributionRef.current = null;
     };
-  }, [effectsQuality]);
+  }, [allowMotion]);
+
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    const attributionControl = attributionControlRef.current;
+    if (!map || !attributionControl) return;
+
+    if (tileLayerRef.current) {
+      tileLayerRef.current.removeFrom(map);
+      tileLayerRef.current = null;
+    }
+
+    const tileConfig = getTileProviderConfig(
+      activeProvider,
+      mapSettings.customTileUrl,
+      mapSettings.customAttribution
+    );
+    if (attributionRef.current) attributionControl.removeAttribution(attributionRef.current);
+    const attribution =
+      tileConfig?.attribution ??
+      (activeProvider === "grid" ? "Offline grid — no tile requests" : "Tile provider unavailable");
+    attributionControl.addAttribution(attribution);
+    attributionRef.current = attribution;
+    map.setMaxZoom(tileConfig?.options.maxZoom ?? 22);
+
+    if (!tileConfig) return;
+
+    const tileLayer = L.tileLayer(tileConfig.url, tileConfig.options);
+    tileLayer.on("tileload", () => {
+      fallbackControllerRef.current.recordSuccess(activeProvider);
+    });
+    tileLayer.on("tileerror", () => {
+      const nextProvider = fallbackControllerRef.current.recordFailure(activeProvider);
+      if (!nextProvider) return;
+      setFallbackNotice({ failed: activeProvider, active: nextProvider });
+      setActiveProvider(nextProvider);
+      setMapSettings((current) => ({ ...current, provider: nextProvider }));
+      saveProviderForSession(nextProvider);
+    });
+    tileLayer.addTo(map);
+    tileLayerRef.current = tileLayer;
+  }, [activeProvider, allowMotion, mapSettings.customAttribution, mapSettings.customTileUrl]);
+
+  const openTileSettings = () => {
+    setDraftProvider(activeProvider);
+    setDraftTileUrl(mapSettings.customTileUrl);
+    setDraftAttribution(mapSettings.customAttribution);
+    setSettingsError(null);
+    setSettingsOpen(true);
+  };
+
+  const applyTileSettings = () => {
+    if (draftProvider === "custom" && !validateTileUrl(draftTileUrl).valid) {
+      setSettingsError(validateTileUrl(draftTileUrl).error ?? "Enter a valid HTTPS tile URL.");
+      return;
+    }
+    if (!isAvailableProvider(draftProvider, draftTileUrl)) {
+      setSettingsError(`${MAP_PROVIDER_LABELS[draftProvider]} requires a configured public frontend key.`);
+      return;
+    }
+
+    const nextSettings = {
+      provider: draftProvider,
+      customTileUrl: draftTileUrl,
+      customAttribution: draftAttribution,
+    };
+    fallbackControllerRef.current.selectManually(draftProvider);
+    saveMapSettings(nextSettings, rememberCustomOnDevice);
+    setMapSettings(nextSettings);
+    setActiveProvider(draftProvider);
+    setFallbackNotice(null);
+    setSettingsError(null);
+    setSettingsOpen(false);
+  };
 
   // Filter historical incidents by selected timeframe
   const filteredIncidents = useMemo(() => {
@@ -213,8 +315,7 @@ export const MapView: React.FC = () => {
     incGroup.clearLayers();
     heatGroup.clearLayers();
 
-    const currentZoom = map.getZoom();
-    const shouldCluster = currentZoom <= 12;
+    const shouldCluster = zoomLevel <= 12;
 
     // A. Render Cameras
     if (showCameras) {
@@ -239,7 +340,7 @@ export const MapView: React.FC = () => {
           html: `
             <div class="flex items-center justify-center w-12 h-12 rounded-full border-2 font-mono text-xs font-bold shadow-2xl cursor-pointer ${
               hasAnyIncident
-                ? "bg-rose-950/90 border-rose-500 text-rose-300 animate-pulse"
+                ? `bg-rose-950/90 border-rose-500 text-rose-300 ${allowMotion ? "animate-pulse" : ""}`
                 : "bg-slate-900/90 border-cyan-400 text-cyan-300"
             }">
               <span>${validCameras.length} CAMS</span>
@@ -251,7 +352,7 @@ export const MapView: React.FC = () => {
 
         const clusterMarker = L.marker([clusterLat, clusterLng], { icon: clusterIcon });
         clusterMarker.on("click", () => {
-          map.setView([clusterLat, clusterLng], 14, { animate: effectsQuality !== "off" });
+          map.setView([clusterLat, clusterLng], 14, { animate: allowMotion });
         });
         markersGroup.addLayer(clusterMarker);
       } else {
@@ -280,16 +381,16 @@ export const MapView: React.FC = () => {
 
           // 2. Camera Marker Icon
           const pulseClass =
-            hasIncident && effectsQuality !== "off"
+            hasIncident && allowMotion
               ? "animate-ping"
-              : isRunning && effectsQuality !== "off"
+              : isRunning && allowMotion
               ? "animate-pulse"
               : "";
 
           const iconHtml = `
             <div class="relative flex items-center justify-center cursor-pointer group" style="width: 38px; height: 38px;">
               ${
-                hasIncident && effectsQuality !== "off"
+                hasIncident && allowMotion
                   ? `<div class="absolute inset-0 rounded-full bg-rose-500 opacity-75 ${pulseClass}"></div>`
                   : ""
               }
@@ -470,7 +571,8 @@ export const MapView: React.FC = () => {
     showHeatmap,
     cameraTelemetry,
     cameraStatus,
-    effectsQuality,
+    allowMotion,
+    zoomLevel,
     computeFovPoints,
     navigate,
   ]);
@@ -490,7 +592,7 @@ export const MapView: React.FC = () => {
       lastEasedCameraRef.current = activeIncidentCam.id;
       const target: [number, number] = [activeIncidentCam.lat!, activeIncidentCam.lng!];
 
-      if (effectsQuality === "off") {
+      if (!allowMotion) {
         map.panTo(target);
       } else {
         map.flyTo(target, Math.max(map.getZoom(), 15), {
@@ -499,7 +601,7 @@ export const MapView: React.FC = () => {
         });
       }
     }
-  }, [cameras, cameraTelemetry, effectsQuality]);
+  }, [cameras, cameraTelemetry, allowMotion]);
 
   // 5. Fit All Cameras Helper
   const handleFitBounds = useCallback(() => {
@@ -524,11 +626,11 @@ export const MapView: React.FC = () => {
           <div>
             <div className="flex items-center gap-2">
               <MapPin className="w-5 h-5 text-cyan-400" />
-              <h2 className="text-sm sm:text-base font-extrabold font-display tracking-wider uppercase text-slate-100">
+              <h2 className={`text-sm sm:text-base font-extrabold font-display tracking-wider uppercase ${isLightTheme ? "text-slate-900" : "text-slate-100"}`}>
                 TACTICAL GIS SURVEILLANCE RADAR
               </h2>
             </div>
-            <p className="text-[11px] font-mono text-slate-400 mt-0.5">
+            <p className={`text-[11px] font-mono mt-0.5 ${isLightTheme ? "text-slate-600" : "text-slate-400"}`}>
               Multi-camera geospatial telemetry, live incident beacons & historical density mapping.
             </p>
           </div>
@@ -613,6 +715,15 @@ export const MapView: React.FC = () => {
               <span>Fit Bounds</span>
             </button>
 
+            <button
+              onClick={openTileSettings}
+              className="px-2.5 py-1.5 rounded-xl bg-slate-900/80 hover:bg-slate-800 text-slate-300 border border-slate-700 text-xs font-mono flex items-center gap-1.5 transition"
+              aria-label={`Map tiles: ${MAP_PROVIDER_LABELS[activeProvider]}. Open tile settings`}
+            >
+              <Settings2 className="w-3.5 h-3.5" />
+              <span>{MAP_PROVIDER_LABELS[activeProvider]}</span>
+            </button>
+
             {/* Open Alert Drawer Button */}
             <button
               onClick={() => setAlertDrawerOpen(true)}
@@ -625,18 +736,19 @@ export const MapView: React.FC = () => {
         </div>
       </GlassCard>
 
-      {/* Offline Tile Notification */}
-      {isTileOffline && (
-        <div className="p-3 bg-amber-950/80 border border-amber-600 text-amber-200 text-xs rounded-xl flex items-center justify-between shadow-lg font-mono">
+      {fallbackNotice && (
+        <div role="status" className="p-3 bg-amber-950/80 border border-amber-600 text-amber-200 text-xs rounded-xl flex items-center justify-between shadow-lg font-mono">
           <div className="flex items-center gap-2">
             <WifiOff className="w-4 h-4 text-amber-400" />
             <span>
-              <strong>Offline Map Mode:</strong> Tile server unreachable or restricted by network policy. Markers are projected on the tactical grid.
+              <strong>{MAP_PROVIDER_LABELS[fallbackNotice.failed]} failed.</strong>{" "}
+              Now using {MAP_PROVIDER_LABELS[fallbackNotice.active]}.
             </span>
           </div>
           <button
-            onClick={() => setIsTileOffline(false)}
+            onClick={() => setFallbackNotice(null)}
             className="text-[11px] underline hover:text-white"
+            aria-label="Dismiss map provider fallback notice"
           >
             Dismiss
           </button>
@@ -652,8 +764,21 @@ export const MapView: React.FC = () => {
         <div
           ref={mapContainerRef}
           className="w-full h-full relative z-10"
-          style={{ background: "#0b1120" }}
+          style={{
+            backgroundColor: "#0b1120",
+            backgroundImage:
+              activeProvider === "grid"
+                ? "linear-gradient(rgba(34, 211, 238, 0.18) 1px, transparent 1px), linear-gradient(90deg, rgba(34, 211, 238, 0.18) 1px, transparent 1px)"
+                : undefined,
+            backgroundSize: activeProvider === "grid" ? "40px 40px" : undefined,
+          }}
         />
+
+        {activeProvider === "grid" && (
+          <div className="absolute bottom-4 left-4 z-20 rounded-lg border border-cyan-800 bg-slate-950/90 px-3 py-2 text-[10px] font-mono text-cyan-200">
+            OFFLINE GRID · NO TILE NETWORK REQUESTS
+          </div>
+        )}
 
         {/* Floating Map Legend Overlay */}
         <div className="absolute top-4 left-4 z-20 pointer-events-auto bg-slate-950/90 border border-slate-800 p-3 rounded-xl shadow-2xl backdrop-blur-none space-y-2 text-xs font-mono max-w-xs">
@@ -667,7 +792,7 @@ export const MapView: React.FC = () => {
               <span>Online CCTV Node ({cameras.length})</span>
             </div>
             <div className="flex items-center gap-2">
-              <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse shadow-[0_0_8px_rgba(244,63,94,0.8)]" />
+              <span className={`w-2.5 h-2.5 rounded-full bg-rose-500 ${allowMotion ? "animate-pulse" : ""} shadow-[0_0_8px_rgba(244,63,94,0.8)]`} />
               <span>Active Confirmed Incident</span>
             </div>
             <div className="flex items-center gap-2">
@@ -677,6 +802,131 @@ export const MapView: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {settingsOpen && (
+        <div
+          className="fixed inset-0 z-[1000] flex items-center justify-center bg-black/70 p-4"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setSettingsOpen(false);
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="map-tile-settings-title"
+            className="w-full max-w-xl rounded-2xl border border-slate-700 bg-slate-950 p-5 text-slate-100 shadow-2xl"
+          >
+            <div className="mb-4 flex items-center justify-between">
+              <div>
+                <h3 id="map-tile-settings-title" className="text-sm font-bold uppercase tracking-wider">
+                  Map tile settings
+                </h3>
+                <p className="mt-1 text-xs text-slate-400">
+                  Current provider: {MAP_PROVIDER_LABELS[activeProvider]}
+                </p>
+              </div>
+              <button
+                onClick={() => setSettingsOpen(false)}
+                className="rounded-lg p-2 text-slate-400 hover:bg-slate-800 hover:text-white"
+                aria-label="Close map tile settings"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <label htmlFor="map-provider" className="mb-1 block text-xs font-semibold text-slate-300">
+              Tile provider
+            </label>
+            <select
+              id="map-provider"
+              value={draftProvider}
+              onChange={(event) => setDraftProvider(event.target.value as MapProvider)}
+              className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm"
+            >
+              <option value="osm">OpenStreetMap</option>
+              <option value="carto" disabled={!isAvailableProvider("carto")}>
+                Dark (CARTO) — experimental, requires a key
+              </option>
+              <option value="mapbox" disabled={!isAvailableProvider("mapbox")}>
+                Mapbox — experimental, requires a key
+              </option>
+              <option value="maptiler" disabled={!isAvailableProvider("maptiler")}>
+                MapTiler — experimental, requires a key
+              </option>
+              <option value="custom">Custom HTTPS tile URL</option>
+              <option value="grid">Offline grid</option>
+            </select>
+
+            {draftProvider === "custom" && (
+              <div className="mt-4 space-y-3">
+                <div>
+                  <label htmlFor="custom-tile-url" className="mb-1 block text-xs font-semibold text-slate-300">
+                    HTTPS tile URL template
+                  </label>
+                  <input
+                    id="custom-tile-url"
+                    type="password"
+                    autoComplete="new-password"
+                    value={draftTileUrl}
+                    onChange={(event) => setDraftTileUrl(event.target.value)}
+                    placeholder="https://tiles.example.com/{z}/{x}/{y}.png?token=..."
+                    className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 font-mono text-xs"
+                  />
+                  <p className="mt-1 text-[11px] text-slate-400">
+                    Must use HTTPS and include {"{z}"}, {"{x}"}, and {"{y}"}.
+                  </p>
+                </div>
+                <div>
+                  <label htmlFor="custom-tile-attribution" className="mb-1 block text-xs font-semibold text-slate-300">
+                    Attribution text
+                  </label>
+                  <input
+                    id="custom-tile-attribution"
+                    type="text"
+                    value={draftAttribution}
+                    onChange={(event) => setDraftAttribution(event.target.value)}
+                    placeholder="© Your tile provider"
+                    className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs"
+                  />
+                </div>
+                <p className="text-[11px] text-amber-200">
+                  A token typed here is stored in this browser session. Select “Remember on this device” to store it permanently in local storage.
+                </p>
+                <label className="flex items-center gap-2 text-xs text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={rememberCustomOnDevice}
+                    onChange={(event) => setRememberCustomOnDevice(event.target.checked)}
+                  />
+                  Remember on this device
+                </label>
+              </div>
+            )}
+
+            {settingsError && (
+              <p role="alert" className="mt-3 text-xs text-rose-300">
+                {settingsError}
+              </p>
+            )}
+
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                onClick={() => setSettingsOpen(false)}
+                className="rounded-lg border border-slate-700 px-3 py-2 text-xs text-slate-300 hover:bg-slate-800"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={applyTileSettings}
+                className="rounded-lg bg-cyan-500 px-3 py-2 text-xs font-bold text-slate-950 hover:bg-cyan-400"
+              >
+                Apply provider
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   );
 };
