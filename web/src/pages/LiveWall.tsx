@@ -1,26 +1,31 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useEffect, useState, useRef } from "react";
 import { useNavigate } from "react-router-dom";
+import { motion, AnimatePresence } from "framer-motion";
 import { useSessionStore } from "../store/useSessionStore";
 import { useShallow } from "zustand/react/shallow";
-import { StreamWebSocket } from "../api/websocket";
 import { api } from "../api/client";
-import { CameraItem, TelemetryMessage } from "../api/types";
-import { MOCK_TELEMETRY_SEQUENCE, createMockFrameBlob } from "../mock/mockData";
+import { StreamWebSocket } from "../api/websocket";
+import { TelemetryMessage, CameraItem } from "../api/types";
 import {
+  Monitor,
+  Maximize2,
+  AlertOctagon,
+  Car,
+  Cpu,
+  ArrowUpDown,
+  Play,
+  Pause,
+  Camera,
   Grid2X2,
   Square,
   LayoutGrid,
-  ArrowUpDown,
-  Car,
-  Cpu,
-  ChevronRight,
-  AlertOctagon,
-  Play,
-  Pause,
-  Monitor,
-  Camera,
+  Grid3X3,
 } from "lucide-react";
-import { GlassCard } from "../components/ui/GlassCard";
+import {
+  MOCK_TELEMETRY_SEQUENCE,
+  createMockFrameBlob,
+} from "../mock/mockData";
+import { GlassCard, Button, Badge } from "../components/ui";
 import { VideoHudOverlay } from "../components/ui/VideoHudOverlay";
 import { perfMonitor } from "../utils/perfMonitor";
 
@@ -53,14 +58,14 @@ export const LiveWall: React.FC = () => {
   const [cameras, setCameras] = useState<CameraItem[]>([]);
   const [alertsFirst, setAlertsFirst] = useState(true);
   const [selectedTileIndex, setSelectedTileIndex] = useState<number>(0);
-  const [maxActiveFeeds, setMaxActiveFeeds] = useState<number>(2);
+  const [maxActiveFeeds, setMaxActiveFeeds] = useState<number>(4);
   const [pausedFeeds, setPausedFeeds] = useState<Record<string, boolean>>({});
 
   const togglePauseFeed = (camId: string) => {
     setPausedFeeds((prev) => ({ ...prev, [camId]: !prev[camId] }));
   };
 
-  // Load cameras list
+  // Load cameras list from API
   useEffect(() => {
     api
       .getCameras()
@@ -82,6 +87,7 @@ export const LiveWall: React.FC = () => {
       if (e.key === "1") setWallLayout("1");
       else if (e.key === "2") setWallLayout("2");
       else if (e.key === "4") setWallLayout("4");
+      else if (e.key === "9") setWallLayout("9");
       else if (e.key === "Enter") {
         const camId = tileCameras[selectedTileIndex];
         if (camId) {
@@ -89,18 +95,19 @@ export const LiveWall: React.FC = () => {
           navigate(`/camera/${camId}`);
         }
       } else if (e.key === "ArrowRight") {
-        setSelectedTileIndex((i) => (i + 1) % tileCameras.length);
+        setSelectedTileIndex((i) => (i + 1) % Math.max(1, tileCameras.length));
       } else if (e.key === "ArrowLeft") {
-        setSelectedTileIndex((i) => (i - 1 + tileCameras.length) % tileCameras.length);
+        setSelectedTileIndex((i) => (i - 1 + tileCameras.length) % Math.max(1, tileCameras.length));
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [selectedTileIndex, tileCameras, setWallLayout, setActiveCameraId, navigate]);
 
-  // Order displayed cameras based on "Alerts First" sort toggle
+  // Sliced & sorted camera feed IDs
+  const limitCount = wallLayout === "1" ? 1 : wallLayout === "2" ? 2 : wallLayout === "4" ? 4 : 9;
   const displayedCameras = [...tileCameras]
-    .slice(0, wallLayout === "1" ? 1 : wallLayout === "2" ? 2 : 4)
+    .slice(0, limitCount)
     .sort((a, b) => {
       if (!alertsFirst) return 0;
       const telA = cameraTelemetry[a];
@@ -111,20 +118,22 @@ export const LiveWall: React.FC = () => {
     });
 
   return (
-    <div className="space-y-4 max-w-7xl mx-auto">
+    <div className="space-y-4 max-w-7xl mx-auto font-sans">
       {/* Wall Header & Layout Bar */}
-      <GlassCard variant="cyan" glow={true} className="p-4">
+      <GlassCard variant="cyan" glow={false} className="p-3.5 sm:p-4">
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-2">
-              <Monitor className="w-5 h-5 text-cyan-400" />
-              <h2 className="text-sm sm:text-base font-extrabold font-display tracking-wider uppercase text-slate-100">
+          <div className="flex items-center gap-2.5">
+            <div className="p-2 rounded-xl bg-cyan-950/80 border border-cyan-500/30 text-[var(--accent-primary)] shadow-sm">
+              <Monitor className="w-4 h-4" />
+            </div>
+            <div>
+              <h2 className="text-xs sm:text-sm font-extrabold font-display tracking-wider uppercase text-slate-100">
                 SURVEILLANCE GRID WALL
               </h2>
+              <p className="text-[11px] font-mono text-slate-400 mt-0.5">
+                Multi-camera tactical surveillance. Double-click or press Enter to isolate camera.
+              </p>
             </div>
-            <p className="text-[11px] font-mono text-slate-400 mt-0.5">
-              Multi-camera tactical surveillance. Double-click or press Enter to isolate camera.
-            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -134,7 +143,7 @@ export const LiveWall: React.FC = () => {
               className={`px-2.5 py-1.5 rounded-xl border text-xs font-display uppercase tracking-wider font-semibold flex items-center gap-1.5 transition ${
                 alertsFirst
                   ? "bg-rose-950/80 text-rose-300 border-rose-500/60 shadow-[0_0_12px_rgba(239,68,68,0.3)]"
-                  : "bg-slate-900/80 text-slate-400 border-slate-700 hover:text-white"
+                  : "bg-surface/80 text-slate-400 border-[var(--border-base)] hover:text-white"
               }`}
               title="Float cameras with active confirmed alerts to the top"
             >
@@ -151,7 +160,7 @@ export const LiveWall: React.FC = () => {
                   onClick={() => setMaxActiveFeeds(num)}
                   className={`px-2 py-0.5 rounded-lg font-bold text-xs transition ${
                     maxActiveFeeds === num
-                      ? "bg-cyan-500 text-slate-950 shadow-[0_0_10px_rgba(0,240,255,0.4)]"
+                      ? "bg-[var(--accent-primary)] text-slate-950 shadow-[var(--accent-primary-glow)]"
                       : "text-slate-400 hover:text-white"
                   }`}
                   title={`Limit to ${num} active concurrent stream${num > 1 ? "s" : ""}`}
@@ -161,12 +170,14 @@ export const LiveWall: React.FC = () => {
               ))}
             </div>
 
-            {/* Layout Grid Buttons */}
+            {/* Layout Grid Buttons (1, 2, 4, 9) */}
             <div className="flex items-center gap-1 bg-slate-950/80 p-1 rounded-xl border border-slate-800">
               <button
                 onClick={() => setWallLayout("1")}
                 className={`p-1.5 rounded-lg text-xs font-bold transition ${
-                  wallLayout === "1" ? "bg-cyan-500 text-slate-950 shadow-[0_0_10px_rgba(0,240,255,0.4)]" : "text-slate-400 hover:text-white"
+                  wallLayout === "1"
+                    ? "bg-[var(--accent-primary)] text-slate-950 shadow-sm"
+                    : "text-slate-400 hover:text-white"
                 }`}
                 title="Single Camera View (1)"
               >
@@ -175,7 +186,9 @@ export const LiveWall: React.FC = () => {
               <button
                 onClick={() => setWallLayout("2")}
                 className={`p-1.5 rounded-lg text-xs font-bold transition ${
-                  wallLayout === "2" ? "bg-cyan-500 text-slate-950 shadow-[0_0_10px_rgba(0,240,255,0.4)]" : "text-slate-400 hover:text-white"
+                  wallLayout === "2"
+                    ? "bg-[var(--accent-primary)] text-slate-950 shadow-sm"
+                    : "text-slate-400 hover:text-white"
                 }`}
                 title="Dual Camera View (2)"
               >
@@ -184,21 +197,34 @@ export const LiveWall: React.FC = () => {
               <button
                 onClick={() => setWallLayout("4")}
                 className={`p-1.5 rounded-lg text-xs font-bold transition ${
-                  wallLayout === "4" ? "bg-cyan-500 text-slate-950 shadow-[0_0_10px_rgba(0,240,255,0.4)]" : "text-slate-400 hover:text-white"
+                  wallLayout === "4"
+                    ? "bg-[var(--accent-primary)] text-slate-950 shadow-sm"
+                    : "text-slate-400 hover:text-white"
                 }`}
                 title="Quad Grid View (4)"
               >
                 <LayoutGrid className="w-3.5 h-3.5" />
+              </button>
+              <button
+                onClick={() => setWallLayout("9")}
+                className={`p-1.5 rounded-lg text-xs font-bold transition ${
+                  wallLayout === "9"
+                    ? "bg-[var(--accent-primary)] text-slate-950 shadow-sm"
+                    : "text-slate-400 hover:text-white"
+                }`}
+                title="9-Camera Matrix View (9)"
+              >
+                <Grid3X3 className="w-3.5 h-3.5" />
               </button>
             </div>
           </div>
         </div>
       </GlassCard>
 
-      {/* Camera Grid Tiles or Empty State */}
+      {/* Camera Grid Tiles with FLIP animation or Empty State */}
       {displayedCameras.length === 0 ? (
-        <div className="p-10 text-center bg-slate-900/60 border border-slate-800 rounded-2xl space-y-4 max-w-lg mx-auto shadow-xl font-sans my-6 animate-fade-in">
-          <div className="w-12 h-12 rounded-2xl bg-slate-800/90 text-cyan-400 flex items-center justify-center mx-auto border border-slate-700 shadow-md">
+        <div className="p-10 text-center bg-slate-900/60 dark:bg-slate-950/70 border border-slate-800/80 rounded-2xl space-y-4 max-w-lg mx-auto shadow-xl font-sans my-6 animate-fade-in">
+          <div className="w-12 h-12 rounded-2xl bg-slate-800/90 text-[var(--accent-primary)] flex items-center justify-center mx-auto border border-slate-700 shadow-md">
             <Camera className="w-6 h-6" />
           </div>
           <div className="space-y-1.5">
@@ -228,58 +254,75 @@ export const LiveWall: React.FC = () => {
           </div>
         </div>
       ) : (
-        <div
+        <motion.div
+          layout
           className={`grid gap-4 ${
             wallLayout === "1"
-              ? "grid-cols-1"
+              ? "grid-cols-1 max-w-4xl mx-auto"
               : wallLayout === "2"
               ? "grid-cols-1 lg:grid-cols-2"
-              : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 xl:grid-cols-4"
+              : wallLayout === "4"
+              ? "grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 xl:grid-cols-4"
+              : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-3"
           }`}
         >
-          {(() => {
-            let activeRunningCount = 0;
-            return displayedCameras.map((camId, idx) => {
-              const cam = cameras.find((c) => c.id === camId);
-              const name = cam?.name || `Camera ${idx + 1} (${camId})`;
-              const telemetry = cameraTelemetry[camId] || null;
-              const isConfirmedAlert = telemetry && telemetry.confirmed_accidents > 0;
-              const isMaintained = telemetry && telemetry.zones?.some((z) => z.status === "MAINTAINED");
-              const isSelected = idx === selectedTileIndex;
+          <AnimatePresence>
+            {(() => {
+              let activeRunningCount = 0;
+              return displayedCameras.map((camId, idx) => {
+                const cam = cameras.find((c) => c.id === camId);
+                const name = cam?.name || `Camera ${idx + 1} (${camId})`;
+                const telemetry = cameraTelemetry[camId] || null;
+                const isConfirmedAlert = telemetry && telemetry.confirmed_accidents > 0;
+                const isMaintained = telemetry && telemetry.zones?.some((z) => z.status === "MAINTAINED");
+                const isSelected = idx === selectedTileIndex;
 
-              const explicitlyPaused = Boolean(pausedFeeds[camId]);
-              let isPaused = explicitlyPaused;
-              if (!explicitlyPaused) {
-                if (activeRunningCount < maxActiveFeeds) {
-                  activeRunningCount++;
-                  isPaused = false;
-                } else {
-                  isPaused = true;
+                const explicitlyPaused = Boolean(pausedFeeds[camId]);
+                let isPaused = explicitlyPaused;
+                if (!explicitlyPaused) {
+                  if (activeRunningCount < maxActiveFeeds) {
+                    activeRunningCount++;
+                    isPaused = false;
+                  } else {
+                    isPaused = true;
+                  }
                 }
-              }
 
-              return (
-                <CameraTile
-                  key={camId}
-                  cameraId={camId}
-                  name={name}
-                  isSelected={isSelected}
-                  isConfirmedAlert={isConfirmedAlert}
-                  isMaintained={isMaintained}
-                  telemetry={telemetry}
-                  isMock={isMock}
-                  isPaused={isPaused}
-                  onTogglePause={() => togglePauseFeed(camId)}
-                  onClick={() => setSelectedTileIndex(idx)}
-                  onDoubleClick={() => {
-                    setActiveCameraId(camId);
-                    navigate(`/camera/${camId}`);
-                  }}
-                />
-              );
-            });
-          })()}
-        </div>
+                return (
+                  <motion.div
+                    key={camId}
+                    layout
+                    initial={{ opacity: 0, scale: 0.98 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={{ opacity: 0, scale: 0.98 }}
+                    transition={{ type: "spring", stiffness: 350, damping: 30 }}
+                  >
+                    <CameraTile
+                      cameraId={camId}
+                      name={name}
+                      isSelected={isSelected}
+                      isConfirmedAlert={isConfirmedAlert}
+                      isMaintained={isMaintained}
+                      telemetry={telemetry}
+                      isMock={isMock}
+                      isPaused={isPaused}
+                      onTogglePause={() => togglePauseFeed(camId)}
+                      onClick={() => setSelectedTileIndex(idx)}
+                      onDoubleClick={() => {
+                        setActiveCameraId(camId);
+                        navigate(`/camera/${camId}`);
+                      }}
+                      onExpand={() => {
+                        setActiveCameraId(camId);
+                        navigate(`/camera/${camId}`);
+                      }}
+                    />
+                  </motion.div>
+                );
+              });
+            })()}
+          </AnimatePresence>
+        </motion.div>
       )}
     </div>
   );
@@ -298,6 +341,7 @@ interface TileProps {
   onTogglePause: () => void;
   onClick: () => void;
   onDoubleClick: () => void;
+  onExpand: () => void;
 }
 
 const CameraTile: React.FC<TileProps> = ({
@@ -312,6 +356,7 @@ const CameraTile: React.FC<TileProps> = ({
   onTogglePause,
   onClick,
   onDoubleClick,
+  onExpand,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [latestFrame, setLatestFrame] = useState<Blob | null>(null);
@@ -342,7 +387,6 @@ const CameraTile: React.FC<TileProps> = ({
         step++;
       }, 500);
     } else {
-      // Create session on real backend
       api
         .createSession("sample1", undefined, undefined, cameraId)
         .then((res) => {
@@ -400,112 +444,117 @@ const CameraTile: React.FC<TileProps> = ({
     <div
       onClick={onClick}
       onDoubleClick={onDoubleClick}
-      className={`group relative rounded-2xl overflow-hidden bg-slate-900 border transition-all duration-300 cursor-pointer flex flex-col justify-between shadow-xl ${
-        isSelected ? "ring-2 ring-emerald-500" : ""
+      className={`group relative rounded-2xl overflow-hidden bg-surface/80 dark:bg-slate-900 border transition-all duration-200 cursor-pointer flex flex-col justify-between shadow-xl ${
+        isSelected ? "ring-2 ring-[var(--accent-primary)] shadow-[var(--accent-primary-glow)]" : ""
       } ${
         isConfirmedAlert
-          ? "border-red-500 shadow-red-950/50 animate-pulse-glow"
+          ? "border-rose-500/80 shadow-[0_0_24px_rgba(239,68,68,0.25)]"
           : isMaintained
-          ? "border-amber-500/80 shadow-amber-950/40"
-          : "border-slate-800 hover:border-slate-700"
+          ? "border-amber-500/70 shadow-[0_0_15px_rgba(245,158,11,0.2)]"
+          : "border-[var(--border-subtle)] hover:border-[var(--border-prominent)]"
       }`}
     >
-      {/* Tile Header */}
-      <div className="p-3 bg-slate-900/90 border-b border-slate-800 flex items-center justify-between z-10">
+      {/* Tile Header: Name, Pill, FPS in tabular mono */}
+      <div className="p-3 bg-slate-900/90 dark:bg-slate-950/90 border-b border-slate-800/80 flex items-center justify-between z-10">
         <div className="flex items-center gap-2 truncate">
-          <div
-            className={`w-2.5 h-2.5 rounded-full ${
+          <span
+            className={`w-2 h-2 rounded-full shrink-0 ${
               isConfirmedAlert
-                ? "bg-red-500 animate-ping"
+                ? "bg-rose-500 animate-ping"
                 : isMaintained
                 ? "bg-amber-400"
                 : "bg-emerald-400"
             }`}
           />
-          <span className="text-xs font-bold text-slate-100 truncate">{name}</span>
+          <span className="text-xs font-bold font-display uppercase tracking-wide text-slate-100 truncate">
+            {name}
+          </span>
+          <span className="text-[10px] font-mono text-slate-500 uppercase">{cameraId}</span>
         </div>
 
-        <div className="flex items-center gap-1.5">
-          {/* Pause / Resume Feed Button */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          {/* Pause / Resume Button */}
           <button
             onClick={(e) => {
               e.stopPropagation();
               onTogglePause();
             }}
-            className={`px-2 py-0.5 rounded text-[10px] font-bold flex items-center gap-1 transition ${
+            className={`px-2 py-0.5 rounded-lg text-[10px] font-mono font-bold flex items-center gap-1 transition ${
               isPaused
                 ? "bg-amber-950/80 text-amber-300 border border-amber-600 hover:bg-amber-900"
                 : "bg-slate-800 text-slate-300 border border-slate-700 hover:text-white"
             }`}
-            title={isPaused ? "Resume video stream" : "Pause feed to reduce concurrency and CPU"}
+            title={isPaused ? "Resume video stream" : "Pause feed"}
           >
             {isPaused ? <Play className="w-2.5 h-2.5 fill-current" /> : <Pause className="w-2.5 h-2.5" />}
             <span>{isPaused ? "Resume" : "Pause"}</span>
           </button>
 
           {isConfirmedAlert && (
-            <span className="px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-red-950 text-red-300 border border-red-800 flex items-center gap-1">
-              <AlertOctagon className="w-3 h-3 text-red-400" />
-              <span>CRASH</span>
-            </span>
+            <Badge variant="critical" size="sm" pulse>
+              <AlertOctagon className="w-3 h-3 mr-1 inline" />
+              CRASH
+            </Badge>
           )}
-          <span className="text-[10px] font-mono text-slate-400 uppercase">
-            {cameraId}
-          </span>
+
+          {/* Expand to Focus View Button */}
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              onExpand();
+            }}
+            className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition"
+            title="Expand to Focus View (Enter)"
+          >
+            <Maximize2 className="w-3.5 h-3.5" />
+          </button>
         </div>
       </div>
 
-      {/* Video Feed Stage */}
-      <div className="relative aspect-video bg-black flex items-center justify-center overflow-hidden">
+      {/* Video Feed Stage with Corner HUD Brackets */}
+      <div className="relative aspect-video bg-black flex items-center justify-center overflow-hidden select-none">
         <canvas ref={canvasRef} className="w-full h-full object-contain" />
         <VideoHudOverlay cameraId={cameraId} fps={telemetry?.fps} isAlert={isConfirmedAlert} />
+
+        {/* Tactical Corner HUD Brackets */}
+        <div className="absolute top-2 left-2 w-3 h-3 border-t-2 border-l-2 border-cyan-500/40 pointer-events-none" />
+        <div className="absolute top-2 right-2 w-3 h-3 border-t-2 border-r-2 border-cyan-500/40 pointer-events-none" />
+        <div className="absolute bottom-2 left-2 w-3 h-3 border-b-2 border-l-2 border-cyan-500/40 pointer-events-none" />
+        <div className="absolute bottom-2 right-2 w-3 h-3 border-b-2 border-r-2 border-cyan-500/40 pointer-events-none" />
+
         {!latestFrame && !isPaused && (
-          <div className="text-[11px] text-slate-500 font-mono">
-            Connecting stream...
+          <div className="text-[11px] text-slate-500 font-mono tracking-wider animate-pulse">
+            Connecting tactical stream...
           </div>
         )}
 
         {/* Paused Feed Standby Overlay */}
         {isPaused && (
-          <div className="absolute inset-0 bg-slate-950/90 flex flex-col items-center justify-center gap-2 z-10">
+          <div className="absolute inset-0 bg-slate-950/85 backdrop-blur-sm flex flex-col items-center justify-center gap-2 z-10">
             <Pause className="w-6 h-6 text-amber-400" />
             <span className="text-xs font-semibold text-slate-300">Feed Standby / Paused</span>
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                onTogglePause();
-              }}
-              className="px-3 py-1 rounded bg-amber-600 hover:bg-amber-500 text-black font-bold text-xs shadow-md transition cursor-pointer"
-            >
+            <Button size="xs" variant="primary" onClick={onTogglePause}>
               Resume Feed
-            </button>
+            </Button>
           </div>
         )}
-
-        {/* Floating Quick Action Overlay on hover */}
-        <div className="absolute inset-0 bg-slate-950/60 opacity-0 group-hover:opacity-100 transition flex items-center justify-center">
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              onDoubleClick();
-            }}
-            className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-lg flex items-center gap-1"
-          >
-            <span>Focus Camera</span>
-            <ChevronRight className="w-4 h-4" />
-          </button>
-        </div>
       </div>
 
-      {/* Tile Mini KPI Strip */}
-      <div className="p-2.5 bg-slate-900/80 border-t border-slate-800 flex items-center justify-between text-[11px] font-mono text-slate-400">
-        <div className="flex items-center gap-1">
-          <Car className="w-3.5 h-3.5 text-blue-400" />
-          <span>{telemetry?.vehicles_in_frame ?? "—"} vehicles</span>
+      {/* Tile Mini KPI Strip with Tabular Mono Numerals */}
+      <div className="p-2.5 bg-slate-900/80 dark:bg-slate-950/80 border-t border-slate-800 flex items-center justify-between text-[11px] font-mono text-slate-400">
+        <div className="flex items-center gap-1.5">
+          <Car className="w-3.5 h-3.5 text-sky-400" />
+          <span className="tabular-nums font-bold text-slate-200">
+            {telemetry?.vehicles_in_frame ?? "0"}
+          </span>
+          <span>vehicles</span>
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1.5">
           <Cpu className="w-3.5 h-3.5 text-amber-400" />
-          <span>{telemetry?.fps ? `${telemetry.fps.toFixed(1)} fps` : "—"}</span>
+          <span className="tabular-nums font-bold text-slate-200">
+            {telemetry?.fps ? telemetry.fps.toFixed(1) : "0.0"}
+          </span>
+          <span>FPS</span>
         </div>
       </div>
     </div>

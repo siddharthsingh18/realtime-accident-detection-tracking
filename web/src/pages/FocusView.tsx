@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useParams } from "react-router-dom";
 import { useSessionStore } from "../store/useSessionStore";
 import { useShallow } from "zustand/react/shallow";
@@ -22,6 +22,7 @@ import { SettingsSidebar } from "../components/SettingsSidebar";
 import { EventLog } from "../components/EventLog";
 import { VideoHudOverlay } from "../components/ui/VideoHudOverlay";
 import { GlassCard } from "../components/ui/GlassCard";
+import { Badge, Button } from "../components/ui";
 
 import {
   Activity,
@@ -30,7 +31,92 @@ import {
   ListFilter,
   Camera,
   AlertTriangle,
+  ArrowUpRight,
+  ArrowRight,
+  ArrowDownRight,
+  ArrowDown,
+  ArrowDownLeft,
+  ArrowLeft,
+  ArrowUpLeft,
+  ArrowUp,
+  Car,
+  Truck,
+  Bike,
+  Gauge,
+  Zap,
 } from "lucide-react";
+
+// Helper for track direction arrow icon
+function getDirectionIcon(deg?: number) {
+  if (deg === undefined) return <ArrowRight className="w-3 h-3 text-cyan-400" />;
+  const normalized = ((deg % 360) + 360) % 360;
+  if (normalized >= 337.5 || normalized < 22.5) return <ArrowUp className="w-3 h-3 text-cyan-400" />;
+  if (normalized < 67.5) return <ArrowUpRight className="w-3 h-3 text-cyan-400" />;
+  if (normalized < 112.5) return <ArrowRight className="w-3 h-3 text-cyan-400" />;
+  if (normalized < 157.5) return <ArrowDownRight className="w-3 h-3 text-cyan-400" />;
+  if (normalized < 202.5) return <ArrowDown className="w-3 h-3 text-cyan-400" />;
+  if (normalized < 247.5) return <ArrowDownLeft className="w-3 h-3 text-cyan-400" />;
+  if (normalized < 292.5) return <ArrowLeft className="w-3 h-3 text-cyan-400" />;
+  return <ArrowUpLeft className="w-3 h-3 text-cyan-400" />;
+}
+
+// Vehicle class color mapping
+function getVehicleBadge(className?: string) {
+  const c = className?.toLowerCase() || "";
+  if (c.includes("truck") || c.includes("bus")) {
+    return { bg: "bg-amber-950/70 border-amber-800 text-amber-300", icon: <Truck className="w-3 h-3" /> };
+  }
+  if (c.includes("motorcycle") || c.includes("bike") || c.includes("bicycle")) {
+    return { bg: "bg-emerald-950/70 border-emerald-800 text-emerald-300", icon: <Bike className="w-3 h-3" /> };
+  }
+  return { bg: "bg-blue-950/70 border-blue-800 text-blue-300", icon: <Car className="w-3 h-3" /> };
+}
+
+// Sparkline SVG component
+const SpeedSparkline: React.FC<{ data: number[]; maxVal?: number; color?: string }> = ({
+  data,
+  maxVal = 100,
+  color = "#00f0ff",
+}) => {
+  if (data.length < 2) return <div className="h-9 w-full bg-slate-900/40 rounded flex items-center justify-center text-[10px] text-slate-500 font-mono">Calibrating telemetry…</div>;
+
+  const width = 220;
+  const height = 36;
+  const padding = 2;
+
+  const points = data
+    .map((val, idx) => {
+      const x = (idx / (data.length - 1)) * (width - padding * 2) + padding;
+      const y = height - padding - (Math.min(val, maxVal) / maxVal) * (height - padding * 2);
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    })
+    .join(" ");
+
+  return (
+    <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-9 overflow-visible">
+      <defs>
+        <linearGradient id={`grad-${color}`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={color} stopOpacity="0.4" />
+          <stop offset="100%" stopColor={color} stopOpacity="0.0" />
+        </linearGradient>
+      </defs>
+      {/* Area fill */}
+      <polygon
+        points={`${padding},${height} ${points} ${width - padding},${height}`}
+        fill={`url(#grad-${color})`}
+      />
+      {/* Line */}
+      <polyline
+        fill="none"
+        stroke={color}
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        points={points}
+      />
+    </svg>
+  );
+};
 
 export const FocusView: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -83,6 +169,10 @@ export const FocusView: React.FC = () => {
   const [hoverTarget, setHoverTarget] = useState<any>(null);
   const [cameraProfileSaved, setCameraProfileSaved] = useState(false);
 
+  // Speed and Latency rolling histories for sparklines
+  const [speedHistory, setSpeedHistory] = useState<number[]>([42, 45, 48, 50, 47, 52, 49, 53, 56, 54]);
+  const [latencyHistory, setLatencyHistory] = useState<number[]>([52, 55, 48, 53, 50, 49, 58, 62, 59, 60]);
+
   // Scrubber ring buffer
   const ringBufferRef = useRef(new ClientFrameRingBuffer(60));
   const [bufferCount, setBufferCount] = useState(0);
@@ -115,7 +205,7 @@ export const FocusView: React.FC = () => {
     return () => window.removeEventListener("resize", updateSize);
   }, []);
 
-  // Frame processing and ring buffering (throttled metadata updates to 500ms)
+  // Frame processing and ring buffering
   const lastBufferUpdateRef = useRef<number>(0);
   const handleFrameArrived = useCallback((blob: Blob, frameIdx: number, timestampMs: number) => {
     ringBufferRef.current.push(frameIdx, timestampMs, blob);
@@ -127,11 +217,22 @@ export const FocusView: React.FC = () => {
       setMemoryMB(ringBufferRef.current.getMemoryUsageMB());
     }
 
-    // Only update displayed canvas if in LIVE mode
     if (scrubIndex === null) {
       setLatestFrame(blob);
     }
   }, [scrubIndex]);
+
+  // Update sparklines when telemetry changes
+  useEffect(() => {
+    if (!telemetry) return;
+    if (telemetry.inference_ms?.total) {
+      setLatencyHistory((prev) => [...prev.slice(-19), telemetry.inference_ms!.total!]);
+    }
+    const maxSpeed = telemetry.tracks?.reduce((max, t) => Math.max(max, t.speed_px_s || 0), 0);
+    if (maxSpeed && maxSpeed > 0) {
+      setSpeedHistory((prev) => [...prev.slice(-19), maxSpeed]);
+    }
+  }, [telemetry]);
 
   // Real session runner
   const startRealSession = useCallback(async () => {
@@ -252,7 +353,6 @@ export const FocusView: React.FC = () => {
   const handleScrubSeek = (frameIdx: number | null) => {
     setScrubIndex(frameIdx);
     if (frameIdx === null) {
-      // Return to LIVE
       const frames = ringBufferRef.current.getFrames();
       if (frames.length > 0) {
         setLatestFrame(frames[frames.length - 1].blob);
@@ -279,73 +379,76 @@ export const FocusView: React.FC = () => {
 
   const hasAccident = (telemetry?.confirmed_accidents ?? 0) > 0;
 
+  // Active tracks summary
+  const tracks = useMemo(() => telemetry?.tracks || [], [telemetry?.tracks]);
+
   return (
     <div className="space-y-4 sm:space-y-6">
       {/* Top Banner */}
       <AlertBanner />
 
       {/* Control Strip & Vector Layer Toggles */}
-      <GlassCard className="p-3 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3" glowColor={hasAccident ? "crimson" : "cyan"}>
+      <GlassCard className="p-3.5 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3 shadow-md" glowColor={hasAccident ? "crimson" : "cyan"}>
         <div className="flex items-center gap-3">
-          <div className="p-2 rounded-xl bg-slate-800/80 border border-slate-700 text-cyan-400">
+          <div className="p-2.5 rounded-xl bg-slate-800/80 border border-slate-700 text-cyan-400">
             <Camera className="w-5 h-5" />
           </div>
           <div>
-            <div className="text-sm font-extrabold uppercase tracking-wide flex items-center gap-2 text-slate-100">
+            <div className="text-sm font-extrabold font-display uppercase tracking-wider flex items-center gap-2 text-slate-100">
               <span>{cameraId} Focus Console</span>
               {!cameraProfileSaved && (
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-amber-400 border border-slate-700">
+                <Badge variant="neutral" size="sm">
                   Untuned Defaults
-                </span>
+                </Badge>
               )}
             </div>
-            <div className="text-[11px] text-slate-400">
+            <div className="text-[11px] text-slate-400 font-sans">
               Stationary CCTV Surveillance Stage with Sub-frame Vector Overlay
             </div>
           </div>
         </div>
 
-        {/* Vector Overlay Layer Toggles */}
+        {/* Vector Overlay Layer Toggles as Grouped Filter Chips */}
         <div className="flex flex-wrap items-center gap-1.5 text-xs">
           <button
             onClick={() => toggleOverlay("showZoneBoxes")}
-            className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition ${
-              showZoneBoxes ? "bg-red-950 text-red-300 border-red-800 shadow-sm" : "bg-slate-800/80 text-slate-400 border-slate-700"
+            className={`px-2.5 py-1 rounded-lg border text-[11px] font-mono font-semibold transition ${
+              showZoneBoxes ? "bg-red-950/80 text-red-300 border-red-700 shadow-sm" : "bg-slate-800/80 text-slate-400 border-slate-700 hover:text-white"
             }`}
           >
-            Zones: {showZoneBoxes ? "ON" : "OFF"}
+            Zones: <span className="font-bold">{showZoneBoxes ? "ON" : "OFF"}</span>
           </button>
           <button
             onClick={() => toggleOverlay("showVehicleBoxes")}
-            className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition ${
-              showVehicleBoxes ? "bg-blue-950 text-blue-300 border-blue-800 shadow-sm" : "bg-slate-800/80 text-slate-400 border-slate-700"
+            className={`px-2.5 py-1 rounded-lg border text-[11px] font-mono font-semibold transition ${
+              showVehicleBoxes ? "bg-blue-950/80 text-blue-300 border-blue-700 shadow-sm" : "bg-slate-800/80 text-slate-400 border-slate-700 hover:text-white"
             }`}
           >
-            Vehicles: {showVehicleBoxes ? "ON" : "OFF"}
+            Vehicles: <span className="font-bold">{showVehicleBoxes ? "ON" : "OFF"}</span>
           </button>
           <button
             onClick={() => toggleOverlay("showMotionTrails")}
-            className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition ${
-              showMotionTrails ? "bg-cyan-950 text-cyan-300 border-cyan-800 shadow-sm" : "bg-slate-800/80 text-slate-400 border-slate-700"
+            className={`px-2.5 py-1 rounded-lg border text-[11px] font-mono font-semibold transition ${
+              showMotionTrails ? "bg-cyan-950/80 text-cyan-300 border-cyan-700 shadow-sm" : "bg-slate-800/80 text-slate-400 border-slate-700 hover:text-white"
             }`}
           >
-            Trails: {showMotionTrails ? "ON" : "OFF"}
+            Trails: <span className="font-bold">{showMotionTrails ? "ON" : "OFF"}</span>
           </button>
           <button
             onClick={() => toggleOverlay("showGhostOutlines")}
-            className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition ${
-              showGhostOutlines ? "bg-rose-950 text-rose-300 border-rose-800 shadow-sm" : "bg-slate-800/80 text-slate-400 border-slate-700"
+            className={`px-2.5 py-1 rounded-lg border text-[11px] font-mono font-semibold transition ${
+              showGhostOutlines ? "bg-rose-950/80 text-rose-300 border-rose-700 shadow-sm" : "bg-slate-800/80 text-slate-400 border-slate-700 hover:text-white"
             }`}
           >
-            Ghosts: {showGhostOutlines ? "ON" : "OFF"}
+            Ghosts: <span className="font-bold">{showGhostOutlines ? "ON" : "OFF"}</span>
           </button>
           <button
             onClick={() => toggleOverlay("showSpeedVectors")}
-            className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition ${
-              showSpeedVectors ? "bg-amber-950 text-amber-300 border-amber-800 shadow-sm" : "bg-slate-800/80 text-slate-400 border-slate-700"
+            className={`px-2.5 py-1 rounded-lg border text-[11px] font-mono font-semibold transition ${
+              showSpeedVectors ? "bg-amber-950/80 text-amber-300 border-amber-700 shadow-sm" : "bg-slate-800/80 text-slate-400 border-slate-700 hover:text-white"
             }`}
           >
-            Vectors: {showSpeedVectors ? "ON" : "OFF"}
+            Vectors: <span className="font-bold">{showSpeedVectors ? "ON" : "OFF"}</span>
           </button>
         </div>
       </GlassCard>
@@ -359,7 +462,7 @@ export const FocusView: React.FC = () => {
         <div className="lg:col-span-2 space-y-4">
           <div
             ref={stageContainerRef}
-            className={`relative w-full aspect-video bg-black rounded-2xl overflow-hidden border shadow-2xl flex items-center justify-center group transition-colors duration-500 ${
+            className={`relative w-full aspect-video bg-black rounded-2xl overflow-hidden border shadow-2xl flex items-center justify-center group transition-colors duration-500 select-none ${
               hasAccident
                 ? "border-red-600/90 shadow-[0_0_30px_rgba(239,68,68,0.35)]"
                 : "border-slate-800"
@@ -367,6 +470,12 @@ export const FocusView: React.FC = () => {
           >
             {/* Raw Video Canvas */}
             <canvas ref={canvasRef} className="w-full h-full object-contain" />
+
+            {/* Tactical Corner HUD Brackets */}
+            <div className="absolute top-3 left-3 w-4 h-4 border-t-2 border-l-2 border-cyan-500/50 pointer-events-none" />
+            <div className="absolute top-3 right-3 w-4 h-4 border-t-2 border-r-2 border-cyan-500/50 pointer-events-none" />
+            <div className="absolute bottom-3 left-3 w-4 h-4 border-b-2 border-l-2 border-cyan-500/50 pointer-events-none" />
+            <div className="absolute bottom-3 right-3 w-4 h-4 border-b-2 border-r-2 border-cyan-500/50 pointer-events-none" />
 
             {/* High-Tech HUD Overlay */}
             <VideoHudOverlay
@@ -451,10 +560,10 @@ export const FocusView: React.FC = () => {
           )}
         </div>
 
-        {/* Right: Side Panel Tabs */}
+        {/* Right: Telemetry & Intel Side Panel */}
         <GlassCard className="space-y-4 p-4" glowColor="cyan">
           {/* Tab Selector */}
-          <div className="flex items-center gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs">
+          <div className="flex items-center gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs font-mono">
             <button
               onClick={() => setActiveTab("telemetry")}
               className={`flex-1 py-1.5 rounded-lg font-bold transition flex items-center justify-center gap-1 ${
@@ -462,7 +571,7 @@ export const FocusView: React.FC = () => {
               }`}
             >
               <Activity className="w-3.5 h-3.5" />
-              <span>Timing</span>
+              <span>Telemetry</span>
             </button>
             <button
               onClick={() => setActiveTab("zones")}
@@ -493,28 +602,122 @@ export const FocusView: React.FC = () => {
             </button>
           </div>
 
-          {/* Tab 1: Inference Breakdown Stacked Bar */}
+          {/* Tab 1: Telemetry with Sparklines and Vehicle Track Chips */}
           {activeTab === "telemetry" && (
-            <div className="space-y-3">
-              <div className="font-mono text-xs text-slate-300 flex justify-between">
-                <span>Inference Latency:</span>
-                <span className="text-cyan-400 font-bold">{telemetry?.inference_ms?.total ? `${telemetry.inference_ms.total.toFixed(1)}ms` : "0.0ms"}</span>
+            <div className="space-y-4">
+              {/* Latency Telemetry + Sparkline */}
+              <div className="p-3 rounded-xl bg-slate-950/80 border border-slate-800/80 space-y-1.5">
+                <div className="flex items-center justify-between text-xs font-mono text-slate-300">
+                  <span className="flex items-center gap-1.5">
+                    <Zap className="w-3.5 h-3.5 text-cyan-400" />
+                    <span>Inference Pipeline</span>
+                  </span>
+                  <span className="text-cyan-400 font-bold tabular-nums">
+                    {telemetry?.inference_ms?.total ? `${telemetry.inference_ms.total.toFixed(1)}ms` : "0.0ms"}
+                  </span>
+                </div>
+                <SpeedSparkline data={latencyHistory} maxVal={100} color="#00f0ff" />
               </div>
-              <div className="space-y-2 font-mono text-[11px] text-slate-400">
+
+              {/* Kinematics Speed + Sparkline */}
+              <div className="p-3 rounded-xl bg-slate-950/80 border border-slate-800/80 space-y-1.5">
+                <div className="flex items-center justify-between text-xs font-mono text-slate-300">
+                  <span className="flex items-center gap-1.5">
+                    <Gauge className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>Peak Velocity</span>
+                  </span>
+                  <span className="text-emerald-400 font-bold tabular-nums">
+                    {Math.max(0, ...(tracks.map((t) => t.speed_px_s || 0))).toFixed(1)} px/s
+                  </span>
+                </div>
+                <SpeedSparkline data={speedHistory} maxVal={200} color="#10b981" />
+              </div>
+
+              {/* Core Telemetry Numerical Table */}
+              <div className="space-y-2 font-mono text-[11px] text-slate-400 bg-slate-950/50 p-3 rounded-xl border border-slate-800/60">
                 <div className="flex justify-between py-1 border-b border-slate-800/80">
                   <span>Frame Counter:</span>
-                  <span className="text-slate-200">#{telemetry?.frame_idx ?? 0}</span>
+                  <span className="text-slate-200 tabular-nums font-bold">#{telemetry?.frame_idx ?? 0}</span>
                 </div>
                 <div className="flex justify-between py-1 border-b border-slate-800/80">
-                  <span>Active Tracks:</span>
-                  <span className="text-cyan-400 font-bold">{telemetry?.tracks?.length ?? 0}</span>
+                  <span>Active Vehicle Tracks:</span>
+                  <span className="text-cyan-400 font-bold tabular-nums">{tracks.length}</span>
                 </div>
                 <div className="flex justify-between py-1 border-b border-slate-800/80">
                   <span>Confirmed Accidents:</span>
-                  <span className={(telemetry?.confirmed_accidents ?? 0) > 0 ? "text-red-400 font-bold" : "text-emerald-400 font-bold"}>
+                  <span
+                    className={
+                      (telemetry?.confirmed_accidents ?? 0) > 0
+                        ? "text-red-400 font-bold tabular-nums"
+                        : "text-emerald-400 font-bold tabular-nums"
+                    }
+                  >
                     {telemetry?.confirmed_accidents ?? 0}
                   </span>
                 </div>
+              </div>
+
+              {/* Vehicle Track Chips with Direction & Speed */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-xs font-mono font-bold text-slate-400 uppercase tracking-wider px-1">
+                  <span>Active Track Identities</span>
+                  <span className="text-[10px] text-slate-500">{tracks.length} In-Frame</span>
+                </div>
+
+                {tracks.length === 0 ? (
+                  <p className="text-slate-500 italic py-3 text-center text-xs">
+                    No active vehicle tracks in optical frame.
+                  </p>
+                ) : (
+                  <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1 custom-scrollbar">
+                    {tracks.map((trk) => {
+                      const badge = getVehicleBadge(trk.cls);
+                      // Derive heading angle from last 2 trail points if present
+                      let headingDeg: number | undefined;
+                      if (trk.trail && trk.trail.length >= 2) {
+                        const p1 = trk.trail[trk.trail.length - 2];
+                        const p2 = trk.trail[trk.trail.length - 1];
+                        headingDeg = (Math.atan2(p2[1] - p1[1], p2[0] - p1[0]) * 180) / Math.PI;
+                      }
+
+                      return (
+                        <div
+                          key={trk.track_id}
+                          className="flex items-center justify-between p-2 rounded-xl bg-slate-950/90 border border-slate-800 text-xs font-mono hover:border-slate-700 transition"
+                        >
+                          <div className="flex items-center gap-2">
+                            <span className={`p-1 rounded-md border ${badge.bg}`}>
+                              {badge.icon}
+                            </span>
+                            <div>
+                              <div className="font-bold text-slate-200">
+                                #{trk.track_id}{" "}
+                                <span className="font-normal text-slate-400 text-[10px] uppercase">
+                                  {trk.cls || "vehicle"}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2 text-right">
+                            <div className="flex items-center gap-1">
+                              {getDirectionIcon(headingDeg)}
+                              <span className="tabular-nums text-slate-200 font-bold">
+                                {trk.speed_px_s ? `${trk.speed_px_s.toFixed(0)}` : "0"}
+                              </span>
+                              <span className="text-[10px] text-slate-500">px/s</span>
+                            </div>
+                            {trk.suppressed && (
+                              <Badge variant="warning" size="sm">
+                                SUP
+                              </Badge>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -527,8 +730,8 @@ export const FocusView: React.FC = () => {
                 telemetry?.zones?.map((z) => (
                   <div key={z.zone_id} className="p-2.5 bg-slate-950/80 border border-slate-800 rounded-xl flex items-center justify-between">
                     <div>
-                      <span className="font-bold text-slate-200">Zone #{z.zone_id}</span>
-                      <span className="text-[10px] text-slate-400 ml-2">Conf: {(z.conf * 100).toFixed(0)}%</span>
+                      <span className="font-bold text-slate-200 font-mono">Zone #{z.zone_id}</span>
+                      <span className="text-[10px] text-slate-400 ml-2 font-mono">Conf: {(z.conf * 100).toFixed(0)}%</span>
                     </div>
                     <span className="font-mono text-[10px] text-cyan-400 px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800">
                       {z.status}
@@ -542,12 +745,14 @@ export const FocusView: React.FC = () => {
           {activeTab === "tuning" && (
             <div className="space-y-3 text-xs">
               <SettingsSidebar />
-              <button
+              <Button
+                variant="primary"
+                size="md"
+                className="w-full"
                 onClick={handleSaveProfile}
-                className="w-full py-2 bg-cyan-600 hover:bg-cyan-500 text-white font-bold rounded-xl transition shadow-sm"
               >
                 {cameraProfileSaved ? "Profile Saved!" : "Save Profile for Camera"}
-              </button>
+              </Button>
             </div>
           )}
 

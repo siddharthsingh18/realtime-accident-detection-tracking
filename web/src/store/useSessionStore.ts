@@ -4,7 +4,7 @@ import { DEFAULT_SETTINGS } from "../mock/mockData";
 
 export type SessionStatus = "idle" | "connecting" | "running" | "paused" | "stopping" | "error" | "finished";
 export type SourceType = "upload" | "sample1" | "sample2" | "webcam" | "demos";
-export type WallLayout = "1" | "2" | "4";
+export type WallLayout = "1" | "2" | "4" | "9";
 export type DensityMode = "comfortable" | "compact";
 export type ThemeMode = "dark" | "light" | "high-contrast";
 export type EffectsQuality = "high" | "low" | "off";
