@@ -65,6 +65,7 @@ export const MapView: React.FC = () => {
   const fallbackControllerRef = useRef(new TileFallbackController(activeProvider));
   const [fallbackNotice, setFallbackNotice] = useState<{ failed: MapProvider; active: MapProvider } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [selectedEntity, setSelectedEntity] = useState<{ type: "camera" | "incident"; data: any } | null>(null);
   const [draftProvider, setDraftProvider] = useState<MapProvider>(activeProvider);
   const [draftTileUrl, setDraftTileUrl] = useState(mapSettings.customTileUrl);
   const [draftAttribution, setDraftAttribution] = useState(mapSettings.customAttribution);
@@ -391,21 +392,23 @@ export const MapView: React.FC = () => {
             <div class="relative flex items-center justify-center cursor-pointer group" style="width: 38px; height: 38px;">
               ${
                 hasIncident && allowMotion
-                  ? `<div class="absolute inset-0 rounded-full bg-rose-500 opacity-75 ${pulseClass}"></div>`
+                  ? `<div class="absolute inset-0 rounded-xl rotate-45 bg-rose-500 opacity-75 ${pulseClass}"></div>`
                   : ""
               }
-              <div class="relative w-9 h-9 rounded-xl border-2 flex items-center justify-center shadow-xl transition-transform duration-200 group-hover:scale-110 ${
+              <div class="relative w-9 h-9 flex items-center justify-center shadow-xl transition-transform duration-200 group-hover:scale-110 ${
                 hasIncident
-                  ? "bg-rose-950 border-rose-500 text-rose-300 shadow-[0_0_18px_rgba(244,63,94,0.6)]"
+                  ? "rotate-45 rounded-lg border-2 bg-rose-950 border-rose-500 text-rose-300 shadow-[0_0_18px_rgba(244,63,94,0.6)]"
                   : isRunning
-                  ? "bg-slate-900 border-cyan-400 text-cyan-300 shadow-[0_0_12px_rgba(6,182,212,0.4)]"
-                  : "bg-slate-900 border-slate-700 text-slate-400"
+                  ? "rounded-full border-2 bg-slate-900 border-cyan-400 text-cyan-300 shadow-[0_0_12px_rgba(6,182,212,0.4)]"
+                  : "rounded-full border-2 bg-slate-900 border-slate-700 text-slate-400"
               }">
-                ${
-                  hasIncident
-                    ? `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polygon points="7.86 2 16.14 2 22 7.86 22 16.14 16.14 22 7.86 22 2 16.14 2 7.86 7.86 2"></polygon><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>`
-                    : `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"></path><circle cx="12" cy="13" r="3"></circle></svg>`
-                }
+                <div class="${hasIncident ? "-rotate-45" : ""}">
+                  ${
+                    hasIncident
+                      ? `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polygon points="7.86 2 16.14 2 22 7.86 22 16.14 16.14 22 7.86 22 2 16.14 2 7.86 7.86 2"></polygon><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>`
+                      : `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"></path><circle cx="12" cy="13" r="3"></circle></svg>`
+                  }
+                </div>
               </div>
             </div>
           `;
@@ -419,6 +422,9 @@ export const MapView: React.FC = () => {
           });
 
           const marker = L.marker([lat, lng], { icon: cameraIcon });
+          marker.on("click", () => {
+            setSelectedEntity({ type: "camera", data: cam });
+          });
 
           // Popup Content
           const popupHtml = `
@@ -481,14 +487,22 @@ export const MapView: React.FC = () => {
         const jitterLat = parentCam.lat + (Math.sin(inc.zone_id * 12.3) * 0.0006);
         const jitterLng = parentCam.lng + (Math.cos(inc.zone_id * 8.7) * 0.0006);
 
-        const isHighConf = inc.peak_conf >= 0.85;
-        const isMedConf = inc.peak_conf >= 0.6;
-        const color = isHighConf ? "#e11d48" : isMedConf ? "#f59e0b" : "#eab308";
+        const isConfirmed = inc.verdict === "true_accident";
 
         const incIconHtml = `
-          <div class="relative flex items-center justify-center cursor-pointer group" style="width: 28px; height: 28px;">
-            <div class="w-7 h-7 rounded-lg border flex items-center justify-center shadow-lg transition-transform group-hover:scale-125" style="background-color: rgba(15,23,42,0.95); border-color: ${color}; color: ${color};">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+          <div class="relative flex items-center justify-center cursor-pointer group" style="width: 30px; height: 30px;">
+            <div class="w-7 h-7 flex items-center justify-center shadow-lg transition-transform group-hover:scale-125 ${
+              isConfirmed
+                ? "rounded-b-xl rounded-t-sm border-2 bg-emerald-950/95 border-emerald-500 text-emerald-300 shadow-[0_0_10px_rgba(16,185,129,0.5)]"
+                : "rotate-45 rounded-md border-2 bg-rose-950/95 border-rose-500 text-rose-300 shadow-[0_0_10px_rgba(244,63,94,0.5)]"
+            }">
+              <div class="${isConfirmed ? "" : "-rotate-45"}">
+                ${
+                  isConfirmed
+                    ? `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><path d="m9 12 2 2 4-4"></path></svg>`
+                    : `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polygon points="7.86 2 16.14 2 22 7.86 22 16.14 16.14 22 7.86 22 2 16.14 2 7.86 7.86 2"></polygon><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>`
+                }
+              </div>
             </div>
           </div>
         `;
@@ -496,12 +510,15 @@ export const MapView: React.FC = () => {
         const incIcon = L.divIcon({
           className: "custom-inc-marker",
           html: incIconHtml,
-          iconSize: [28, 28],
-          iconAnchor: [14, 14],
+          iconSize: [30, 30],
+          iconAnchor: [15, 15],
           popupAnchor: [0, -16],
         });
 
         const incMarker = L.marker([jitterLat, jitterLng], { icon: incIcon });
+        incMarker.on("click", () => {
+          setSelectedEntity({ type: "incident", data: inc });
+        });
 
         const incPopupHtml = `
           <div class="font-sans text-xs bg-slate-950 text-slate-200 p-3 rounded-xl border border-rose-900/60 shadow-2xl min-w-[200px]">
@@ -781,26 +798,89 @@ export const MapView: React.FC = () => {
         )}
 
         {/* Floating Map Legend Overlay */}
-        <div className="absolute top-4 left-4 z-20 pointer-events-auto bg-slate-950/90 border border-slate-800 p-3 rounded-xl shadow-2xl backdrop-blur-none space-y-2 text-xs font-mono max-w-xs">
+        <div className="absolute top-4 left-4 z-20 pointer-events-auto bg-slate-950/90 border border-slate-800 p-3 rounded-xl shadow-2xl space-y-2 text-xs font-mono max-w-xs">
           <div className="font-bold text-slate-200 uppercase tracking-wider text-[11px] flex items-center gap-1.5">
             <Radio className="w-3.5 h-3.5 text-cyan-400" />
-            <span>Geospatial Radar Legend</span>
+            <span>GIS Symbology Legend</span>
           </div>
           <div className="space-y-1.5 text-[11px] text-slate-300">
             <div className="flex items-center gap-2">
-              <span className="w-2.5 h-2.5 rounded-full bg-cyan-400 shadow-[0_0_8px_rgba(6,182,212,0.8)]" />
-              <span>Online CCTV Node ({cameras.length})</span>
+              <span className="w-3 h-3 rounded-full border border-cyan-400 bg-cyan-950 flex items-center justify-center text-[8px] text-cyan-300 font-bold">○</span>
+              <span>CCTV Node ({cameras.length})</span>
             </div>
             <div className="flex items-center gap-2">
-              <span className={`w-2.5 h-2.5 rounded-full bg-rose-500 ${allowMotion ? "animate-pulse" : ""} shadow-[0_0_8px_rgba(244,63,94,0.8)]`} />
-              <span>Active Confirmed Incident</span>
+              <span className={`w-3 h-3 rotate-45 border border-rose-500 bg-rose-950 flex items-center justify-center text-[8px] text-rose-300 font-bold ${allowMotion ? "animate-pulse" : ""}`}>◆</span>
+              <span>Live Accident Alert</span>
             </div>
             <div className="flex items-center gap-2">
-              <span className="w-2.5 h-2.5 rounded bg-amber-500" />
-              <span>Incident in {timeFilter} ({filteredIncidents.length})</span>
+              <span className="w-3 h-3 rounded-b-md border border-emerald-500 bg-emerald-950 flex items-center justify-center text-[8px] text-emerald-300 font-bold">🛡</span>
+              <span>Confirmed Incident ({filteredIncidents.length})</span>
             </div>
           </div>
         </div>
+
+        {/* Floating Slide-In Inspection Card */}
+        {selectedEntity && (
+          <div className="absolute bottom-4 left-4 z-30 pointer-events-auto bg-slate-950/95 border border-cyan-500/40 p-3.5 rounded-2xl shadow-2xl max-w-sm w-full animate-fade-in font-mono text-xs">
+            <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-800">
+              <div className="flex items-center gap-2">
+                <span className="p-1 rounded-md bg-cyan-950 border border-cyan-700 text-cyan-300 text-[10px] font-bold uppercase">
+                  {selectedEntity.type === "camera" ? "Camera Node" : "Incident Alert"}
+                </span>
+                <span className="font-bold text-slate-100">
+                  {selectedEntity.type === "camera" ? selectedEntity.data.name : selectedEntity.data.id}
+                </span>
+              </div>
+              <button
+                onClick={() => setSelectedEntity(null)}
+                className="p-1 text-slate-400 hover:text-white"
+                title="Close inspect panel"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {selectedEntity.type === "camera" ? (
+              <div className="space-y-2 text-[11px] text-slate-400">
+                <div className="flex justify-between">
+                  <span>Source:</span>
+                  <span className="text-slate-200">{selectedEntity.data.source}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Coordinates:</span>
+                  <span className="text-slate-200">{selectedEntity.data.lat?.toFixed(4)}, {selectedEntity.data.lng?.toFixed(4)}</span>
+                </div>
+                <button
+                  onClick={() => navigate(`/camera/${selectedEntity.data.id}`)}
+                  className="w-full mt-2 py-1.5 px-3 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-slate-950 font-bold font-sans text-xs transition shadow-md"
+                >
+                  Open Live Focus View
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-2 text-[11px] text-slate-400">
+                <div className="flex justify-between">
+                  <span>Camera:</span>
+                  <span className="text-slate-200 font-bold uppercase">{selectedEntity.data.camera_id}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Zone:</span>
+                  <span className="text-slate-200 font-bold">#{selectedEntity.data.zone_id}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Peak Confidence:</span>
+                  <span className="text-rose-400 font-bold">{(selectedEntity.data.peak_conf * 100).toFixed(0)}%</span>
+                </div>
+                <button
+                  onClick={() => navigate(`/incidents/${selectedEntity.data.id}`)}
+                  className="w-full mt-2 py-1.5 px-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold font-sans text-xs transition shadow-md"
+                >
+                  Review Incident Dossier
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {settingsOpen && (
