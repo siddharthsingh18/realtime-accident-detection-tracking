@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from "react";
-import { api } from "../api/client";
+import React, { useState, useEffect, useCallback } from "react";
+import { api, getStoredApiToken, saveApiToken } from "../api/client";
 import { SystemStatusResponse, NotificationSettingsResponse } from "../api/types";
 import { SettingsSidebar } from "../components/SettingsSidebar";
 import { useSessionStore } from "../store/useSessionStore";
@@ -9,7 +9,6 @@ import { SectionHeader } from "../components/ui/SectionHeader";
 import { StatusPill } from "../components/ui/StatusPill";
 import {
   Settings,
-  HardDrive,
   Key,
   Cpu,
   Bell,
@@ -20,6 +19,7 @@ import {
   Gauge,
   Eye,
   FlaskConical,
+  RefreshCw,
 } from "lucide-react";
 
 export const SettingsView: React.FC = () => {
@@ -28,8 +28,9 @@ export const SettingsView: React.FC = () => {
   const devToolsEnabled = useSessionStore((s) => s.devToolsEnabled);
   const setDevToolsEnabled = useSessionStore((s) => s.setDevToolsEnabled);
   const [systemStatus, setSystemStatus] = useState<SystemStatusResponse | null>(null);
-  const [retentionDays, setRetentionDays] = useState(30);
-  const [maxStorageGB, setMaxStorageGB] = useState(5.0);
+  const [systemError, setSystemError] = useState<string | null>(null);
+  const [notificationError, setNotificationError] = useState<string | null>(null);
+  const [loadingSettings, setLoadingSettings] = useState(true);
   const [apiToken, setApiToken] = useState("");
   const [tokenSaved, setTokenSaved] = useState(false);
   const [notifSettings, setNotifSettings] = useState<NotificationSettingsResponse | null>(null);
@@ -42,23 +43,51 @@ export const SettingsView: React.FC = () => {
     window.matchMedia &&
     window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-  useEffect(() => {
-    api
-      .getSystemStatus()
-      .then((data) => setSystemStatus(data))
-      .catch((e) => console.warn("Failed to load system status:", e));
+  const loadSettings = useCallback(async () => {
+    setLoadingSettings(true);
+    setSystemError(null);
+    setNotificationError(null);
+    const [systemResult, notificationResult] = await Promise.allSettled([
+      api.getSystemStatus(),
+      api.getNotificationSettings(),
+    ]);
 
-    api
-      .getNotificationSettings()
-      .then((data) => {
-        setNotifSettings(data);
-        if (data?.cooldown_seconds) setCooldown(data.cooldown_seconds);
-      })
-      .catch((e) => console.warn("Failed to load notification settings:", e));
+    if (systemResult.status === "fulfilled") {
+      setSystemStatus(systemResult.value);
+    } else {
+      setSystemStatus(null);
+      setSystemError(
+        systemResult.reason instanceof Error
+          ? systemResult.reason.message
+          : "Could not load backend status."
+      );
+    }
 
-    const savedToken = localStorage.getItem("rad_api_token");
-    if (savedToken) setApiToken(savedToken);
+    if (notificationResult.status === "fulfilled") {
+      setNotifSettings(notificationResult.value);
+      setCooldown(notificationResult.value.cooldown_seconds);
+    } else {
+      setNotifSettings(null);
+      setNotificationError(
+        notificationResult.reason instanceof Error
+          ? notificationResult.reason.message
+          : "Could not load notification settings."
+      );
+    }
+    setLoadingSettings(false);
   }, []);
+
+  useEffect(() => {
+    loadSettings();
+    try {
+      setApiToken(getStoredApiToken() ?? "");
+    } catch (error) {
+      setTestStatus((prev) => ({
+        ...prev,
+        token: error instanceof Error ? error.message : "Browser storage is unavailable.",
+      }));
+    }
+  }, [loadSettings]);
 
   const handleSaveCooldown = async () => {
     try {
@@ -66,7 +95,10 @@ export const SettingsView: React.FC = () => {
       setTestStatus((prev) => ({ ...prev, cooldown: "Saved cooldown window!" }));
       setTimeout(() => setTestStatus((prev) => ({ ...prev, cooldown: "" })), 3000);
     } catch (e) {
-      console.error("Failed to update cooldown:", e);
+      setTestStatus((prev) => ({
+        ...prev,
+        cooldown: `Could not save cooldown: ${e instanceof Error ? e.message : "Unknown error"}`,
+      }));
     }
   };
 
@@ -82,13 +114,17 @@ export const SettingsView: React.FC = () => {
   };
 
   const handleSaveToken = () => {
-    if (apiToken.trim()) {
-      localStorage.setItem("rad_api_token", apiToken.trim());
-    } else {
-      localStorage.removeItem("rad_api_token");
+    try {
+      saveApiToken(apiToken);
+      setTestStatus((prev) => ({ ...prev, token: "" }));
+      setTokenSaved(true);
+      setTimeout(() => setTokenSaved(false), 3000);
+    } catch (error) {
+      setTestStatus((prev) => ({
+        ...prev,
+        token: error instanceof Error ? error.message : "Could not save token in this browser.",
+      }));
     }
-    setTokenSaved(true);
-    setTimeout(() => setTokenSaved(false), 3000);
   };
 
   return (
@@ -106,8 +142,22 @@ export const SettingsView: React.FC = () => {
             Hardware limits, visual rendering budget, evidence retention rules, and master pipeline parameters.
           </p>
         </div>
-        <StatusPill status="online" label="Engine Online" pulse />
+        <StatusPill
+          status={loadingSettings ? "idle" : systemStatus ? "online" : "warning"}
+          label={loadingSettings ? "Checking backend" : systemStatus ? "Backend connected" : "Backend unavailable"}
+        />
       </GlassCard>
+
+      {systemError && (
+        <div role="alert" className="rounded-xl border border-amber-700 bg-amber-950/50 p-3 text-xs text-amber-200">
+          <div className="flex items-center justify-between gap-3">
+            <span>Could not load backend status: {systemError}</span>
+            <button onClick={loadSettings} className="inline-flex shrink-0 items-center gap-1 underline">
+              <RefreshCw className="h-3 w-3" /> Retry
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Visual Effects & GPU Rendering Budget */}
       <GlassCard className="p-5 space-y-4" glowColor="cyan">
@@ -194,7 +244,7 @@ export const SettingsView: React.FC = () => {
             <span>Reduced Motion Preference: <strong className="text-slate-200 font-mono">{prefersReduced ? "Active (Reduced)" : "Standard"}</strong></span>
           </div>
           <div className="text-slate-500 text-[10px] font-mono">
-            Auto-throttles to 30 FPS when visible; completely halts when tab is backgrounded.
+            Effects preferences control decorative motion, not video inference performance.
           </div>
         </div>
       </GlassCard>
@@ -218,67 +268,36 @@ export const SettingsView: React.FC = () => {
               <div className="flex justify-between py-1 border-b border-slate-800">
                 <span className="text-slate-500">Active Sessions:</span>
                 <span className="text-emerald-400 font-bold">
-                  {systemStatus?.active_sessions || 0} / {systemStatus?.max_concurrent_sessions || 4}
+                  {systemStatus
+                    ? `${systemStatus.active_sessions} / ${systemStatus.max_concurrent_sessions}`
+                    : "Unavailable"}
                 </span>
               </div>
               <div className="flex justify-between py-1 border-b border-slate-800">
                 <span className="text-slate-500">Inference Device:</span>
-                <span className="uppercase">{systemStatus?.device || "auto"}</span>
+                <span className="uppercase">{systemStatus?.device || "unavailable"}</span>
               </div>
             </div>
 
             <div className="p-3 bg-slate-950/80 rounded-xl text-slate-400 text-[11px] space-y-1 border border-slate-800/80">
               <div className="font-bold text-slate-300">Hardware Contention Notice:</div>
               <p>
-                The system supports up to 4 concurrent camera sessions. To preserve real-time frame rates and avoid GPU memory exhaustion, a 5th concurrent session is strictly rejected with HTTP 409 Conflict.
+                {systemStatus
+                  ? `The backend reports a limit of ${systemStatus.max_concurrent_sessions} concurrent camera sessions.`
+                  : "The backend concurrency limit is unavailable until system status loads."}
               </p>
             </div>
           </GlassCard>
 
-          {/* Evidence Storage & Retention Policy */}
           <GlassCard className="p-5 space-y-3 text-xs" glowColor="cyan">
             <SectionHeader
-              title="Evidence Storage & Auto-Pruning"
-              icon={<HardDrive className="w-4 h-4 text-sky-400" />}
+              title="Evidence storage"
+              subtitle="Retention and storage limits are managed by the deployment, not by this frontend."
+              icon={<Cpu className="w-4 h-4 text-sky-400" />}
             />
-
-            <div className="space-y-3">
-              <div>
-                <div className="flex justify-between text-slate-400 text-[11px] mb-1">
-                  <span>Retention Window (Days):</span>
-                  <span className="font-mono text-white font-bold">{retentionDays} days</span>
-                </div>
-                <input
-                  type="range"
-                  min="3"
-                  max="90"
-                  step="1"
-                  value={retentionDays}
-                  onChange={(e) => setRetentionDays(parseInt(e.target.value, 10))}
-                  className="w-full h-1.5 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-cyan-500"
-                />
-              </div>
-
-              <div>
-                <div className="flex justify-between text-slate-400 text-[11px] mb-1">
-                  <span>Max Disk Storage Cap (GB):</span>
-                  <span className="font-mono text-white font-bold">{maxStorageGB.toFixed(1)} GB</span>
-                </div>
-                <input
-                  type="range"
-                  min="1.0"
-                  max="20.0"
-                  step="0.5"
-                  value={maxStorageGB}
-                  onChange={(e) => setMaxStorageGB(parseFloat(e.target.value))}
-                  className="w-full h-1.5 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-cyan-500"
-                />
-              </div>
-
-              <div className="p-2.5 bg-slate-950/80 rounded-xl text-[11px] text-slate-400 border border-slate-800/80">
-                Snapshots and H.264 clips in <code className="text-cyan-300">data/incidents/</code> older than {retentionDays} days or exceeding {maxStorageGB} GB are auto-pruned.
-              </div>
-            </div>
+            <p className="rounded-xl border border-slate-800 bg-slate-950/80 p-3 text-[11px] text-slate-400">
+              This frontend does not configure evidence retention. Confirm the deployment’s storage, backup, and retention policy before relying on automatic deletion.
+            </p>
           </GlassCard>
 
           {/* Automated Incident Alert Dispatch Channels */}
@@ -323,8 +342,14 @@ export const SettingsView: React.FC = () => {
                 </button>
               </div>
               {testStatus.cooldown && (
-                <div className="text-[11px] text-emerald-400 font-bold">
-                  ✓ {testStatus.cooldown}
+                <div
+                  role={testStatus.cooldown.startsWith("Could not") ? "alert" : "status"}
+                  className={`text-[11px] font-bold ${
+                    testStatus.cooldown.startsWith("Could not") ? "text-rose-300" : "text-emerald-400"
+                  }`}
+                >
+                  {testStatus.cooldown.startsWith("Could not") ? "" : "✓ "}
+                  {testStatus.cooldown}
                 </div>
               )}
             </div>
@@ -334,6 +359,12 @@ export const SettingsView: React.FC = () => {
               <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
                 Notification Channels & Test Triggers
               </div>
+              {notificationError && (
+                <div role="alert" className="flex items-center justify-between gap-3 rounded-lg border border-amber-700 bg-amber-950/50 p-2 text-[11px] text-amber-200">
+                  <span>Could not load notification settings: {notificationError}</span>
+                  <button onClick={loadSettings} className="shrink-0 underline">Retry</button>
+                </div>
+              )}
 
               {[
                 {
@@ -376,7 +407,7 @@ export const SettingsView: React.FC = () => {
                               : "bg-slate-800 text-slate-400 border-slate-700"
                           }`}
                         >
-                          {isConfigured ? "Configured in .env" : "Not Configured"}
+                          {!notifSettings ? "Status unavailable" : isConfigured ? "Configured" : "Not configured"}
                         </span>
                       </div>
                       <p className="text-[10px] font-mono text-slate-500 mt-0.5">
@@ -411,7 +442,7 @@ export const SettingsView: React.FC = () => {
 
             <div className="space-y-2">
               <p className="text-[11px] text-slate-400">
-                If the backend is launched with <code className="text-amber-300">API_TOKEN</code> configured, enter your bearer token here. Left blank by default in local dev.
+                If the backend is launched with <code className="text-amber-300">API_TOKEN</code> configured, enter your bearer token here. It is stored for this browser session only; script injection could still access it.
               </p>
 
               <div className="flex items-center gap-2">
@@ -433,8 +464,11 @@ export const SettingsView: React.FC = () => {
 
               {tokenSaved && (
                 <div className="text-[11px] text-emerald-400 font-bold">
-                  ✓ Token saved to local storage
+                  ✓ Token saved for this browser session
                 </div>
+              )}
+              {testStatus.token && (
+                <p role="alert" className="text-[11px] text-rose-300">{testStatus.token}</p>
               )}
             </div>
           </GlassCard>
@@ -468,7 +502,7 @@ export const SettingsView: React.FC = () => {
               </div>
 
               <div className="pt-1 flex items-center justify-between">
-                <span className="font-semibold text-slate-200">Show Developer Tools in Sidebar &amp; Palette</span>
+                <span className="font-semibold text-slate-200">Show Developer Tools in Command Palette</span>
                 <button
                   type="button"
                   role="switch"

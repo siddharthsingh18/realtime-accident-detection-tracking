@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Outlet, NavLink, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { useSessionStore } from "../store/useSessionStore";
@@ -11,7 +11,6 @@ import {
   Eye,
   AlertCircle,
   BarChart3,
-  GitCompare,
   Camera,
   Settings,
   Bell,
@@ -25,8 +24,6 @@ import {
   HelpCircle,
   Clock,
   Cpu,
-  Film,
-  ClipboardCheck,
   Map as MapIcon,
   FlaskConical,
 } from "lucide-react";
@@ -118,6 +115,14 @@ export const AppShell: React.FC = () => {
   const [utcTime, setUtcTime] = useState("");
   const [localTime, setLocalTime] = useState("");
   const [systemInfo, setSystemInfo] = useState<{ device: string; active_sessions: number } | null>(null);
+  const [serviceStatus, setServiceStatus] = useState<"checking" | "online" | "offline">("checking");
+  const [alertStreamStatus, setAlertStreamStatus] = useState<"connecting" | "connected" | "reconnecting">("connecting");
+  const [incidentCountUnavailable, setIncidentCountUnavailable] = useState(false);
+  const isMutedRef = useRef(isMuted);
+
+  useEffect(() => {
+    isMutedRef.current = isMuted;
+  }, [isMuted]);
 
   // Update clocks every second
   useEffect(() => {
@@ -137,9 +142,19 @@ export const AppShell: React.FC = () => {
       try {
         const sys = await api.getSystemStatus();
         setSystemInfo({ device: sys.device, active_sessions: sys.active_sessions });
+        setServiceStatus("online");
+      } catch {
+        setSystemInfo(null);
+        setServiceStatus("offline");
+      }
+
+      try {
         const incs = await api.getIncidents({ verdict: "unreviewed", limit: 1 });
         setUnreviewedCount(incs.total);
-      } catch {}
+        setIncidentCountUnavailable(false);
+      } catch {
+        setIncidentCountUnavailable(true);
+      }
     };
     fetchStatus();
     const interval = setInterval(fetchStatus, 8000);
@@ -149,14 +164,21 @@ export const AppShell: React.FC = () => {
   // Connect to SSE alert stream across all cameras
   useEffect(() => {
     const sseUrl = `${import.meta.env.VITE_API_URL || ""}/api/alerts/stream`;
-    let eventSource: EventSource | null = null;
+    if (typeof EventSource === "undefined") {
+      setAlertStreamStatus("reconnecting");
+      return;
+    }
+
+    let eventSource: EventSource;
     try {
       eventSource = new EventSource(sseUrl);
+      eventSource.onopen = () => setAlertStreamStatus("connected");
+      eventSource.onerror = () => setAlertStreamStatus("reconnecting");
       eventSource.addEventListener("confirmed", (e: MessageEvent) => {
         try {
           const data = JSON.parse(e.data);
           // Play WebAudio alarm chime
-          playAlertChime(isMuted);
+          playAlertChime(isMutedRef.current);
 
           // Trigger toast
           addToast({
@@ -173,29 +195,34 @@ export const AppShell: React.FC = () => {
             `Hazard confirmed in Zone #${data.zone_id}`
           );
 
-          setUnreviewedCount(unreviewedCount + 1);
-        } catch {}
+          const currentCount = useSessionStore.getState().unreviewedCount;
+          setUnreviewedCount(currentCount + 1);
+        } catch (error) {
+          console.error("Could not process a confirmed-incident alert:", error);
+        }
       });
-    } catch {}
+    } catch (error) {
+      setAlertStreamStatus("reconnecting");
+      console.error("Could not start the incident alert stream:", error);
+      return;
+    }
 
     return () => {
-      if (eventSource) eventSource.close();
+      eventSource.close();
     };
-  }, [isMuted, unreviewedCount, addToast, setUnreviewedCount]);
+  }, [addToast, setUnreviewedCount]);
 
   interface NavItem {
     to: string;
     label: string;
     icon: React.ReactNode;
     badge?: number;
-    isLab?: boolean;
   }
 
   interface NavGroup {
     id: string;
     label: string;
     items: NavItem[];
-    isLab?: boolean;
   }
 
   const mainGroups: NavGroup[] = [
@@ -216,20 +243,6 @@ export const AppShell: React.FC = () => {
         { to: "/analytics", label: t("nav.analytics", "Traffic Intel"), icon: <BarChart3 className="w-4 h-4" /> },
       ],
     },
-    ...(devToolsEnabled
-      ? [
-          {
-            id: "devtools",
-            label: t("nav.group_devtools", "DEVELOPER TOOLS"),
-            isLab: true,
-            items: [
-              { to: "/analyze", label: t("nav.analyze", "Analyze"), icon: <Film className="w-4 h-4" />, isLab: true },
-              { to: "/compare", label: t("nav.compare", "A/B Compare"), icon: <GitCompare className="w-4 h-4" />, isLab: true },
-              { to: "/evaluation", label: t("nav.evaluation", "Evaluation"), icon: <ClipboardCheck className="w-4 h-4" />, isLab: true },
-            ],
-          },
-        ]
-      : []),
   ];
 
   const adminGroup: NavGroup = {
@@ -266,7 +279,7 @@ export const AppShell: React.FC = () => {
         <div className="absolute inset-0 scanlines opacity-15 pointer-events-none" />
 
         <div className="flex items-center gap-3 relative z-10">
-          <RadarStatusRing status="normal">
+          <RadarStatusRing status={serviceStatus === "online" ? "normal" : serviceStatus === "offline" ? "warning" : "idle"}>
             <div className="p-2 rounded-xl bg-gradient-to-br from-cyan-500 to-blue-700 text-slate-950 shadow-[0_0_15px_rgba(0,240,255,0.4)]">
               <Shield className="w-4 h-4 fill-slate-950 stroke-slate-950" />
             </div>
@@ -285,6 +298,23 @@ export const AppShell: React.FC = () => {
             <p className="text-[10px] text-slate-400 font-mono hidden md:block">
               {t("app_subtitle")}
             </p>
+            <span
+              role="status"
+              aria-live="polite"
+              className={`text-[10px] font-mono ${
+                serviceStatus === "online"
+                  ? "text-emerald-400"
+                  : serviceStatus === "offline"
+                  ? "text-amber-300"
+                  : "text-slate-400"
+              }`}
+            >
+              {serviceStatus === "online"
+                ? `Backend connected · Alerts ${alertStreamStatus}${incidentCountUnavailable ? " · Alert count unavailable" : ""}`
+                : serviceStatus === "offline"
+                ? "Backend unavailable · Alerts reconnecting"
+                : "Connecting to backend…"}
+            </span>
           </div>
         </div>
 
@@ -401,11 +431,6 @@ export const AppShell: React.FC = () => {
               <div key={group.id} className="space-y-1">
                 <div className="hidden sm:flex items-center justify-between px-3 pt-1.5 pb-1 text-[10px] font-mono font-bold tracking-wider text-slate-500 uppercase">
                   <span>{group.label}</span>
-                  {group.isLab && (
-                    <span className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-purple-950/90 text-purple-300 border border-purple-800/60 uppercase">
-                      Lab
-                    </span>
-                  )}
                 </div>
                 <div className="sm:hidden border-t border-slate-800/80 my-1" />
                 <nav className="space-y-0.5">
@@ -430,11 +455,6 @@ export const AppShell: React.FC = () => {
                         {item.badge !== undefined && item.badge > 0 && (
                           <span className="hidden sm:inline-flex px-1.5 py-0.5 rounded-full text-[10px] font-mono font-black bg-rose-600 text-white">
                             {item.badge}
-                          </span>
-                        )}
-                        {item.isLab && (
-                          <span className="hidden sm:inline text-[9px] font-mono text-purple-400 opacity-70">
-                            lab
                           </span>
                         )}
                       </NavLink>
@@ -487,7 +507,7 @@ export const AppShell: React.FC = () => {
               <div className="flex items-center gap-2">
                 <FlaskConical className="w-4 h-4 text-purple-400 shrink-0" />
                 <span>
-                  <strong>Developer tool.</strong> Enable Developer tools in Settings to show it in the menu.
+                  <strong>Developer tool.</strong> Enable Developer tools in Settings to show it in the command palette.
                 </span>
               </div>
               <NavLink
@@ -515,10 +535,10 @@ export const AppShell: React.FC = () => {
         <div className="flex items-center gap-4">
           <div className="flex items-center gap-1.5 text-slate-300">
             <Cpu className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Device: <span className="uppercase font-bold text-white">{systemInfo?.device || "auto"}</span></span>
+            <span>Device: <span className="uppercase font-bold text-white">{systemInfo?.device || "unavailable"}</span></span>
           </div>
           <span>•</span>
-          <div>Active Concurrency: <span className="text-white font-bold">{systemInfo?.active_sessions || 0}/4</span></div>
+          <div>Active Concurrency: <span className="text-white font-bold">{systemInfo ? `${systemInfo.active_sessions}/4` : "unavailable"}</span></div>
           <span>•</span>
           <div className="text-slate-500 hidden md:block">
             {t("disclaimer")}

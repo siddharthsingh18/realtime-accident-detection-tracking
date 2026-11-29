@@ -83,7 +83,7 @@ describe("Grouped Navigation and Developer Tools Layout", () => {
     expect(screen.queryByText("Evaluation")).not.toBeInTheDocument();
   });
 
-  it("shows Developer Tools group and items with Lab badge when devToolsEnabled is true", () => {
+  it("keeps Developer Tools out of the sidebar when enabled", () => {
     useSessionStore.setState({ devToolsEnabled: true });
 
     render(
@@ -92,11 +92,10 @@ describe("Grouped Navigation and Developer Tools Layout", () => {
       </MemoryRouter>
     );
 
-    expect(screen.getByText("DEVELOPER TOOLS")).toBeInTheDocument();
-    expect(screen.getByText("Lab")).toBeInTheDocument();
-    expect(screen.getByText("Analyze")).toBeInTheDocument();
-    expect(screen.getByText("A/B Compare")).toBeInTheDocument();
-    expect(screen.getByText("Evaluation")).toBeInTheDocument();
+    expect(screen.queryByText("DEVELOPER TOOLS")).not.toBeInTheDocument();
+    expect(screen.queryByText("Analyze")).not.toBeInTheDocument();
+    expect(screen.queryByText("A/B Compare")).not.toBeInTheDocument();
+    expect(screen.queryByText("Evaluation")).not.toBeInTheDocument();
   });
 
   it("shows the slim banner when accessing /analyze directly while devToolsEnabled is false", async () => {
@@ -114,7 +113,7 @@ describe("Grouped Navigation and Developer Tools Layout", () => {
 
     // Slim banner appears
     expect(
-      await screen.findByText(/Enable Developer tools in Settings to show it in the menu/i)
+      await screen.findByText(/Enable Developer tools in Settings to show it in the command palette/i)
     ).toBeInTheDocument();
 
     // Route target content is also rendered

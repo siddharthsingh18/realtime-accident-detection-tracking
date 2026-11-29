@@ -35,6 +35,34 @@ const getApiBase = () => {
 };
 
 const API_BASE = getApiBase();
+const API_TOKEN_KEY = "rad_api_token";
+
+export function getStoredApiToken(): string | null {
+  if (typeof window === "undefined") return null;
+
+  const sessionToken = window.sessionStorage.getItem(API_TOKEN_KEY);
+  const legacyToken = window.localStorage.getItem(API_TOKEN_KEY);
+  if (sessionToken) {
+    if (legacyToken) window.localStorage.removeItem(API_TOKEN_KEY);
+    return sessionToken;
+  }
+  if (!legacyToken) return null;
+
+  window.sessionStorage.setItem(API_TOKEN_KEY, legacyToken);
+  window.localStorage.removeItem(API_TOKEN_KEY);
+  return legacyToken;
+}
+
+export function saveApiToken(token: string): void {
+  if (typeof window === "undefined") return;
+  const normalizedToken = token.trim();
+  if (normalizedToken) {
+    window.sessionStorage.setItem(API_TOKEN_KEY, normalizedToken);
+  } else {
+    window.sessionStorage.removeItem(API_TOKEN_KEY);
+  }
+  window.localStorage.removeItem(API_TOKEN_KEY);
+}
 
 export class ApiError extends Error {
   constructor(public status: number, message: string, public data?: unknown) {
@@ -44,7 +72,7 @@ export class ApiError extends Error {
 }
 
 function getAuthHeaders(): HeadersInit {
-  const token = typeof localStorage !== "undefined" ? localStorage.getItem("rad_api_token") : null;
+  const token = getStoredApiToken();
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (token) {
     headers["Authorization"] = `Bearer ${token}`;
@@ -111,7 +139,7 @@ export const api = {
       if (settings) {
         formData.append("settings", JSON.stringify(settings));
       }
-      const token = typeof localStorage !== "undefined" ? localStorage.getItem("rad_api_token") : null;
+      const token = getStoredApiToken();
       const headers: HeadersInit = {};
       if (token) headers["Authorization"] = `Bearer ${token}`;
 
