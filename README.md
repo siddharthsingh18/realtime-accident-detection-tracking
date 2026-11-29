@@ -222,18 +222,30 @@ The console includes an interactive GIS map view (`/map`) designed for city-wide
 - **Incident Density Heatmap**: Optional heatmap layer highlighting high-risk intersections and collision clusters over the selected time window.
 - **Interactive Camera Placement**: Operators can configure or fine-tune camera latitude, longitude, and heading directly in the Cameras console with an interactive Leaflet map pin and coordinate inputs with strict bounds validation (-90..90, -180..180, 0..360°).
 - **Zero-Footprint Lazy Loading**: Leaflet and its CSS are dynamically loaded on-demand via `React.lazy()`. The initial bundle size increases by **0 bytes**, and background rendering loops pause when navigating away or switching tabs.
+- **Provider fallback and privacy**: Tile errors require three consecutive failed tile loads before switching from the selected provider to OpenStreetMap and then the offline grid. A switch is session-sticky, and a dismissible notice identifies the failed and active providers. Offline grid mode sends no tile requests.
 
-### Public Tile Server Usage Policy Notice
+### Tile providers, usage policy, and privacy
 
 > [!IMPORTANT]
-> The default development configuration uses public CartoDB Dark Matter / OpenStreetMap tiles. OpenStreetMap tile servers have strict usage policies (see [OSM Tile Usage Policy](https://operations.osmfoundation.org/policies/tiles/)) and do **not** permit high-volume, commercial, or automated production streaming.
-> 
-> For staging and production deployments, configure your own tile server or commercial provider (e.g., Mapbox, MapTiler, Stadia Maps) via the environment variable:
-> ```bash
-> VITE_MAP_TILE_URL="https://your-tile-provider.example.com/{z}/{x}/{y}.png"
-> VITE_MAP_ATTRIBUTION="&copy; Your Map Provider"
-> ```
-> No API keys are hardcoded in the codebase.
+> The shared free CARTO and OpenStreetMap tile servers are intended for development and light use and have usage policies, quotas, and availability limits. OpenStreetMap's [tile policy](https://operations.osmfoundation.org/policies/tiles/) requires the official `https://tile.openstreetmap.org/{z}/{x}/{y}.png` URL, visible attribution, and compliant caching. CARTO's [basemap terms and plans](https://carto.com/basemaps/) currently describe keyed tile access and plan limits. A production deployment needs its own contracted tile provider or a self-hosted tile server; check the selected provider's current terms and capacity.
+>
+> Each external tile request sends the viewer's IP address and normal browser request metadata to the tile provider. The offline Grid mode renders locally and makes no tile network requests.
+
+The map uses OpenStreetMap by default. CARTO Dark, Mapbox style tiles, and MapTiler raster tiles are marked **experimental** until verified with valid provider credentials. Mapbox style tiles use 512-pixel tiles with a Leaflet zoom offset of -1; MapTiler uses its documented 256-pixel XYZ raster endpoint. MapTiler and Mapbox URLs/attribution are configured separately rather than treated as generic XYZ templates. The custom provider accepts only HTTPS URL templates containing `{z}`, `{x}`, and `{y}`. Provider attribution remains displayed on the map.
+
+| Provider | Configuration / tile format | Verification status |
+| --- | --- | --- |
+| OpenStreetMap | `https://tile.openstreetmap.org/{z}/{x}/{y}.png`, 256 px XYZ | Sample XYZ image request verified (HTTP 200, `image/png`) |
+| CARTO Dark | `https://basemaps.cartocdn.com/rastertiles/dark_all/{z}/{x}/{y}{r}.png?key=...`, 256 px; retina suffix supported | Experimental; no real CARTO key was available for verification. The previous keyless `dark_all` URL rendered an “API KEY REQUIRED” image with HTTP 200. |
+| Mapbox | Styles raster endpoint, 512 px and zoom offset -1 | Experimental; no real Mapbox token was available |
+| MapTiler | `maps/{mapId}/256/{z}/{x}/{y}.png?key=...`, 256 px XYZ | Experimental; no real MapTiler key was available |
+| Offline grid | Local map background; no tile endpoint | No network requests by design |
+
+Map settings retain the provider selection and a custom tile URL in the current browser session. Custom URLs are masked in the settings field; choosing **Remember on this device** stores the URL in local storage instead. The map dialog explains this before saving.
+
+#### Frontend key handling
+
+Vite embeds **every `VITE_*` environment variable in the public frontend bundle**. Only use provider keys specifically safe for browser exposure, restrict them by site/domain and provider-side URL policy, and never put secret/server-side keys in a `VITE_*` variable. Optional map settings are listed in [`.env.example`](./.env.example); put frontend values in `web/.env`.
 
 ### Synthetic Demo Data Seeding Script
 
@@ -453,7 +465,7 @@ python scripts/generate_sample_dossier.py
 1. **Stationary Camera Assumption**: Ground-plane homography calibration and 2D bounding box kinematics assume a static overhead CCTV perspective. Moving cameras (dashcams, drones) require dynamic egomotion compensation.
 2. **Appearance ReID Overhead**: Enabling BoT-SORT ReID (`with_reid: true`) requires deep feature extraction per detected vehicle, adding ~10–15 ms per frame on CPU.
 3. **Threshold Tuning**: Kinematic and state machine thresholds should be tuned on a validation set representative of the target camera angle, focal length, and typical road speed limit before deploying in production `require` mode.
-4. **Tile Provider Limits**: The default tile layer connects to public OSM-compatible endpoints with strict rate limits and fair-use guidelines. Enterprise deployments require a dedicated raster/vector tile server or licensed provider.
+4. **Tile Provider Limits**: Shared CARTO and OpenStreetMap servers are for development and light use under their respective policies. Production needs a provider plan suited to deployment or a self-hosted tile server.
 5. **Coordinate Reference System**: Spatial coordinates use standard WGS-84 (`EPSG:4326`) latitude/longitude mapped to Web Mercator (`EPSG:3857`). Highly specialized local state plane projections require re-projection to standard lat/lng before ingestion.
 6. **Experimental Alerting Protocol**: The OASIS CAP 1.2 XML export format is experimental and has not been certified or validated against real municipal Computer-Aided Dispatch (CAD) or 911/112 public safety answering points.
 7. **Human Verification Requirement**: Dossiers compile automated computer-vision detections and physical kinematics, but legally require human operator review before official submission.
