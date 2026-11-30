@@ -24,7 +24,7 @@ from fastapi import (
     Depends,
 )
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse, PlainTextResponse
 import cv2
 import numpy as np
 
@@ -144,6 +144,39 @@ def get_readiness():
         status_code=200 if ready else status.HTTP_503_SERVICE_UNAVAILABLE,
         content={"status": "ready" if ready else inference_status},
     )
+
+
+@app.get("/metrics", response_class=PlainTextResponse)
+def get_prometheus_metrics() -> PlainTextResponse:
+    sessions = list(session_manager.sessions.values())
+    total_fps = sum(max(0.0, float(session.current_fps)) for session in sessions)
+    dropped_frames = sum(int(session.dropped_frames) for session in sessions)
+    queue_depth = sum(int(session.queue_depth) for session in sessions)
+    inference_latency_ms = sum(max(0.0, float(session.last_inference_ms)) for session in sessions)
+    stats = db.get_stats()
+    notification_failures = db.count_notification_failures()
+
+    lines = [
+        "# HELP road_monitor_inference_latency_ms Total latest inference latency across active sessions.",
+        "# TYPE road_monitor_inference_latency_ms gauge",
+        f"road_monitor_inference_latency_ms {inference_latency_ms:.3f}",
+        "# HELP road_monitor_fps Total current processing FPS across active sessions.",
+        "# TYPE road_monitor_fps gauge",
+        f"road_monitor_fps {total_fps:.3f}",
+        "# HELP road_monitor_dropped_frames Dropped frames across active sessions.",
+        "# TYPE road_monitor_dropped_frames counter",
+        f"road_monitor_dropped_frames {dropped_frames}",
+        "# HELP road_monitor_queue_depth Total current processing queue depth.",
+        "# TYPE road_monitor_queue_depth gauge",
+        f"road_monitor_queue_depth {queue_depth}",
+        "# HELP road_monitor_incidents Total persisted incidents.",
+        "# TYPE road_monitor_incidents counter",
+        f"road_monitor_incidents {int(stats['total_incidents'])}",
+        "# HELP road_monitor_notification_failures Notification delivery failures.",
+        "# TYPE road_monitor_notification_failures counter",
+        f"road_monitor_notification_failures {notification_failures}",
+    ]
+    return PlainTextResponse("\n".join(lines) + "\n", media_type="text/plain; version=0.0.4")
 
 
 @app.post("/api/models/warmup")
@@ -485,6 +518,7 @@ async def websocket_stream_endpoint(websocket: WebSocket, session_id: str):
             )
             telemetry.dropped_frames = dropped_frames_count
             session.current_fps = telemetry.fps
+            session.last_inference_ms = telemetry.inference_ms.total
 
             # Broadcast new alert events to global SSE bus
             for ev in telemetry.events:
@@ -571,6 +605,7 @@ async def websocket_webcam_endpoint(websocket: WebSocket, session_id: str):
             )
             telemetry.fps = round(smoothed_fps, 1)
             session.current_fps = telemetry.fps
+            session.last_inference_ms = telemetry.inference_ms.total
 
             # Broadcast events to SSE bus
             for ev in telemetry.events:

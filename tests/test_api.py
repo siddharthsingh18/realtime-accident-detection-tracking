@@ -20,6 +20,17 @@ from api.processor import FrameProcessor
 client = TestClient(app)
 
 
+def test_prometheus_metrics_endpoint():
+    response = client.get("/metrics")
+    assert response.status_code == 200
+    assert "road_monitor_inference_latency_ms" in response.text
+    assert "road_monitor_fps" in response.text
+    assert "road_monitor_dropped_frames" in response.text
+    assert "road_monitor_queue_depth" in response.text
+    assert "road_monitor_incidents" in response.text
+    assert "road_monitor_notification_failures" in response.text
+
+
 # 1. Telemetry Message Schema Validation Test
 def test_telemetry_message_schema():
     sample_data = {

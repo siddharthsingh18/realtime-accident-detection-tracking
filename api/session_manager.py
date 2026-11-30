@@ -49,6 +49,7 @@ class SessionState:
         self.dropped_frames: int = 0
         self.health_state: str = "connecting"
         self.reconnect_attempt: int = 0
+        self.last_inference_ms: float = 0.0
         self.lock = threading.Lock()
 
         # Load camera ignore region if configured

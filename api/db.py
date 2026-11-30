@@ -643,6 +643,17 @@ def get_incident_notifications(incident_id: str) -> List[Dict[str, Any]]:
         conn.close()
 
 
+def count_notification_failures() -> int:
+    """Count notification records whose latest delivery status is failed."""
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT COUNT(*) FROM notification_logs WHERE status != 'sent'")
+        return int(cur.fetchone()[0])
+    finally:
+        conn.close()
+
+
 def list_recent_notifications(limit: int = 50) -> List[Dict[str, Any]]:
     """List most recent notification delivery logs across all channels."""
     conn = get_connection()
