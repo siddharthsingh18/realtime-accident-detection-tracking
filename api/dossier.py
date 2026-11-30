@@ -61,7 +61,7 @@ def extract_track_time_series(
     If camera is calibrated, units are km/h and m/s^2.
     If camera is uncalibrated, units are px/s and px/s^2.
     """
-    effective_fps = max(5.0, float(fps)) if fps is not None else 30.0
+    effective_fps = float(fps) if fps is not None and fps > 0 else 30.0
     dt = 1.0 / effective_fps
     involved_set = set(involved_ids)
 
@@ -83,21 +83,29 @@ def extract_track_time_series(
         if is_calibrated and getattr(v, "ground_history", None) and len(v.ground_history) >= 2:
             g_pts = list(v.ground_history)
             n = len(g_pts)
+            time_values = list(getattr(v, "ground_history_timestamps_s", []))
+            if len(time_values) != n:
+                time_values = [i / effective_fps for i in range(n)]
             speeds: List[float] = []
 
             for i in range(1, n):
                 dx = g_pts[i][0] - g_pts[i - 1][0]
                 dy = g_pts[i][1] - g_pts[i - 1][1]
-                speed_mps = math.hypot(dx, dy) / dt
+                interval = time_values[i] - time_values[i - 1]
+                if interval <= 0:
+                    continue
+                speed_mps = math.hypot(dx, dy) / interval
                 speed_kmh = speed_mps * 3.6
                 speeds.append(speed_kmh)
 
             for i, speed in enumerate(speeds):
-                t_rel = round((i - (len(speeds) - 1)) * dt, 2)
+                sample_idx = i + 1
+                t_rel = round(time_values[sample_idx] - time_values[-1], 2)
                 decel = 0.0
                 if i > 0:
-                    # Positive deceleration = slowing down (in m/s^2)
-                    decel = max(0.0, (speeds[i - 1] - speed) / 3.6 / dt)
+                    interval = time_values[sample_idx] - time_values[sample_idx - 1]
+                    if interval > 0:
+                        decel = max(0.0, (speeds[i - 1] - speed) / 3.6 / interval)
                 points.append({
                     "t_rel_s": t_rel,
                     "speed": round(speed, 1),
@@ -107,19 +115,28 @@ def extract_track_time_series(
         elif getattr(v, "history", None) and len(v.history) >= 2:
             c_pts = list(v.history)
             n = len(c_pts)
+            time_values = list(getattr(v, "history_timestamps_s", []))
+            if len(time_values) != n:
+                time_values = [i / effective_fps for i in range(n)]
             px_speeds: List[float] = []
 
             for i in range(1, n):
                 dx = c_pts[i][0] - c_pts[i - 1][0]
                 dy = c_pts[i][1] - c_pts[i - 1][1]
-                px_speed = math.hypot(dx, dy) * effective_fps
+                interval = time_values[i] - time_values[i - 1]
+                if interval <= 0:
+                    continue
+                px_speed = math.hypot(dx, dy) / interval
                 px_speeds.append(px_speed)
 
             for i, speed in enumerate(px_speeds):
-                t_rel = round((i - (len(px_speeds) - 1)) * dt, 2)
+                sample_idx = i + 1
+                t_rel = round(time_values[sample_idx] - time_values[-1], 2)
                 decel = 0.0
                 if i > 0:
-                    decel = max(0.0, (px_speeds[i - 1] - speed) * effective_fps)
+                    interval = time_values[sample_idx] - time_values[sample_idx - 1]
+                    if interval > 0:
+                        decel = max(0.0, (px_speeds[i - 1] - speed) / interval)
                 points.append({
                     "t_rel_s": t_rel,
                     "speed": round(speed, 1),

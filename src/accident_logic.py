@@ -118,6 +118,8 @@ class AccidentZone:
     has_fired_on_confirm: bool = False
     kinematics: Optional[Dict[str, Any]] = None
     static_filter: Optional[Dict[str, Any]] = None
+    hit_timestamps_s: deque = field(default_factory=deque)
+    last_seen_timestamp_s: Optional[float] = None
 
     def smooth_bbox(self, new_bbox: List[float], alpha: float = 0.70):
         """
@@ -148,6 +150,10 @@ class AccidentPersistenceManager:
         confirm_hits: int = 5,
         confirm_window: int = 8,
         tentative_grace: int = 2,
+        confirm_seconds: Optional[float] = None,
+        confirm_window_seconds: Optional[float] = None,
+        persistence_seconds: Optional[float] = None,
+        tentative_grace_seconds: Optional[float] = None,
         on_confirm: Optional[Callable[[AccidentZone], None]] = None,
     ):
         self.persistence_frames = persistence_frames
@@ -156,7 +162,12 @@ class AccidentPersistenceManager:
         self.confirm_hits = confirm_hits
         self.confirm_window = confirm_window
         self.tentative_grace = tentative_grace
+        self.confirm_seconds = confirm_seconds
+        self.confirm_window_seconds = confirm_window_seconds
+        self.persistence_seconds = persistence_seconds
+        self.tentative_grace_seconds = tentative_grace_seconds
         self.on_confirm = on_confirm
+        self.last_update_timestamp_s: Optional[float] = None
 
         self.next_zone_id: int = 1
         self.active_zones: Dict[int, AccidentZone] = {}
@@ -172,11 +183,27 @@ class AccidentPersistenceManager:
         """Returns all tracking zones including TENTATIVE."""
         return list(self.active_zones.values())
 
-    def update(self, raw_detections: List[Dict[str, Any]]) -> List[AccidentZone]:
+    def update(
+        self,
+        raw_detections: List[Dict[str, Any]],
+        timestamp_s: Optional[float] = None,
+    ) -> List[AccidentZone]:
         """
         Update accident zones with raw detections from the current frame.
         Returns confirmed zones (ACTIVE / MAINTAINED).
         """
+        time_aware = timestamp_s is not None
+        if time_aware:
+            timestamp_s = float(timestamp_s)
+            if not math.isfinite(timestamp_s):
+                raise ValueError("timestamp_s must be finite")
+            if (
+                self.last_update_timestamp_s is not None
+                and timestamp_s < self.last_update_timestamp_s
+            ):
+                raise ValueError("timestamp_s must not move backwards")
+            self.last_update_timestamp_s = timestamp_s
+
         matched_zone_ids: Set[int] = set()
         matched_det_indices: Set[int] = set()
 
@@ -214,6 +241,15 @@ class AccidentPersistenceManager:
                 zone.lost_frames = 0
                 zone.consecutive_hits += 1
                 zone.hit_window.append(True)
+                if time_aware:
+                    zone.hit_timestamps_s.append(timestamp_s)
+                    window_seconds = self.confirm_window_seconds or self.confirm_seconds or 0.0
+                    while (
+                        zone.hit_timestamps_s
+                        and timestamp_s - zone.hit_timestamps_s[0] > window_seconds
+                    ):
+                        zone.hit_timestamps_s.popleft()
+                    zone.last_seen_timestamp_s = timestamp_s
 
                 if "vehicle_ids" in matched_det and matched_det["vehicle_ids"]:
                     zone.collision_pair = tuple(sorted(matched_det["vehicle_ids"]))
@@ -224,7 +260,13 @@ class AccidentPersistenceManager:
 
                 # State Transitions on Hit:
                 if zone.status == "TENTATIVE":
-                    if sum(zone.hit_window) >= self.confirm_hits:
+                    confirmed = (
+                        len(zone.hit_timestamps_s) >= 2
+                        and timestamp_s - zone.hit_timestamps_s[0] >= (self.confirm_seconds or 0.0)
+                        if time_aware
+                        else sum(zone.hit_window) >= self.confirm_hits
+                    )
+                    if confirmed:
                         zone.status = "ACTIVE"
                         if self.on_confirm and not zone.has_fired_on_confirm:
                             try:
@@ -245,19 +287,39 @@ class AccidentPersistenceManager:
                 zone.consecutive_hits = 0
                 zone.lost_frames += 1
                 zone.hit_window.append(False)
+                elapsed_since_hit = (
+                    timestamp_s - zone.last_seen_timestamp_s
+                    if time_aware and zone.last_seen_timestamp_s is not None
+                    else None
+                )
 
                 if zone.status == "TENTATIVE":
                     # Tentative zone dropped beyond grace period -> delete immediately
-                    if zone.lost_frames > self.tentative_grace:
+                    expired = (
+                        elapsed_since_hit > (self.tentative_grace_seconds or 0.0)
+                        if time_aware
+                        else zone.lost_frames > self.tentative_grace
+                    )
+                    if expired:
                         stale_zone_ids.append(zid)
                 elif zone.status == "ACTIVE":
                     # Active zone missed -> transition to MAINTAINED
                     zone.status = "MAINTAINED"
-                    if zone.lost_frames > self.persistence_frames:
+                    expired = (
+                        elapsed_since_hit > (self.persistence_seconds or 0.0)
+                        if time_aware
+                        else zone.lost_frames > self.persistence_frames
+                    )
+                    if expired:
                         stale_zone_ids.append(zid)
                 elif zone.status == "MAINTAINED":
                     # Maintained zone persists up to persistence_frames
-                    if zone.lost_frames > self.persistence_frames:
+                    expired = (
+                        elapsed_since_hit > (self.persistence_seconds or 0.0)
+                        if time_aware
+                        else zone.lost_frames > self.persistence_frames
+                    )
+                    if expired:
                         stale_zone_ids.append(zid)
 
         for zid in stale_zone_ids:
@@ -274,8 +336,8 @@ class AccidentPersistenceManager:
                 )
                 hw = deque([True], maxlen=self.confirm_window)
                 
-                # Check if confirm_hits <= 1 allows immediate activation
-                is_immediate = (self.confirm_hits <= 1)
+                # Legacy callers may explicitly request one-hit confirmation.
+                is_immediate = not time_aware and self.confirm_hits <= 1
                 initial_status = "ACTIVE" if is_immediate else "TENTATIVE"
                 fired = False
 
@@ -291,6 +353,8 @@ class AccidentPersistenceManager:
                     has_fired_on_confirm=fired,
                     kinematics=det.get("kinematics"),
                     static_filter=det.get("static_filter"),
+                    hit_timestamps_s=deque([timestamp_s]) if time_aware else deque(),
+                    last_seen_timestamp_s=timestamp_s if time_aware else None,
                 )
 
                 if is_immediate and self.on_confirm:
@@ -312,6 +376,7 @@ class AccidentPersistenceManager:
         """Clear all active accident zones."""
         self.active_zones.clear()
         self.next_zone_id = 1
+        self.last_update_timestamp_s = None
 
 
 def suppress_vehicles_in_accidents(
@@ -399,10 +464,12 @@ class VehicleCollisionDetector:
 
         # Track consecutive overlapping frames: pair_key (id1, id2) -> int
         self.overlap_counts: Dict[Tuple[int, int], int] = {}
+        self.overlap_started_s: Dict[Tuple[int, int], float] = {}
 
     def reset(self):
         """Reset overlap tracking history."""
         self.overlap_counts.clear()
+        self.overlap_started_s.clear()
 
     def _compute_kinematics(self, vehicle: Any, fps: float) -> Tuple[float, float, Tuple[float, float], float]:
         """
@@ -440,12 +507,15 @@ class VehicleCollisionDetector:
 
         n = len(history)
         pts = list(history)
+        timestamps = list(getattr(vehicle, "history_timestamps_s", []))
 
         # Current velocity over last 2 points
         dx_curr = pts[-1][0] - pts[-2][0]
         dy_curr = pts[-1][1] - pts[-2][1]
-        vx_curr = dx_curr * fps
-        vy_curr = dy_curr * fps
+        current_dt = timestamps[-1] - timestamps[-2] if len(timestamps) == n else 0.0
+        current_dt = current_dt if current_dt > 0 else 1.0 / fps
+        vx_curr = dx_curr / current_dt
+        vy_curr = dy_curr / current_dt
         speed_curr = math.hypot(vx_curr, vy_curr)
 
         unit_heading = (vx_curr / speed_curr, vy_curr / speed_curr) if speed_curr > 1e-3 else (0.0, 0.0)
@@ -454,8 +524,10 @@ class VehicleCollisionDetector:
         if n >= 3:
             dx_prev = pts[-2][0] - pts[-3][0]
             dy_prev = pts[-2][1] - pts[-3][1]
-            vx_prev = dx_prev * fps
-            vy_prev = dy_prev * fps
+            previous_dt = timestamps[-2] - timestamps[-3] if len(timestamps) == n else 0.0
+            previous_dt = previous_dt if previous_dt > 0 else 1.0 / fps
+            vx_prev = dx_prev / previous_dt
+            vy_prev = dy_prev / previous_dt
             speed_prev = math.hypot(vx_prev, vy_prev)
         else:
             speed_prev = speed_curr
@@ -467,6 +539,7 @@ class VehicleCollisionDetector:
         self,
         tracked_vehicles: List[Any],
         fps: Optional[float] = None,
+        timestamp_s: Optional[float] = None,
     ) -> List[Dict[str, Any]]:
         """
         Detects vehicle-vehicle collisions requiring ALL of:
@@ -502,9 +575,20 @@ class VehicleCollisionDetector:
 
                 seen_overlapping_pairs.add(pair_key)
                 self.overlap_counts[pair_key] = self.overlap_counts.get(pair_key, 0) + 1
+                if timestamp_s is not None:
+                    self.overlap_started_s.setdefault(pair_key, timestamp_s)
 
                 # Condition (a): Minimum consecutive overlap frames
-                if self.overlap_counts[pair_key] < self.min_overlap_frames:
+                overlap_ready = (
+                    self.overlap_counts[pair_key] >= 2
+                    and timestamp_s - self.overlap_started_s[pair_key]
+                    >= (self.min_overlap_frames - 1) / max(self.fps, 1.0)
+                    if timestamp_s is not None
+                    else self.overlap_counts[pair_key] >= self.min_overlap_frames
+                )
+                if timestamp_s is not None and self.min_overlap_frames <= 1:
+                    overlap_ready = self.overlap_counts[pair_key] >= 1
+                if not overlap_ready:
                     continue
 
                 # Compute kinematics
@@ -611,6 +695,7 @@ class VehicleCollisionDetector:
         pairs_to_remove = [k for k in self.overlap_counts if k not in seen_overlapping_pairs]
         for k in pairs_to_remove:
             del self.overlap_counts[k]
+            self.overlap_started_s.pop(k, None)
 
         return collision_detections
 

@@ -190,6 +190,19 @@ def test_vehicle_brakes_hard_no_other_vehicle():
     assert profile.speed_mps < 1.0
 
 
+def test_ground_kinematics_uses_real_timestamps_for_irregular_gaps():
+    v = DummyVehicle(
+        track_id=9,
+        bbox=[100, 100, 150, 150],
+        ground_points=[(0.0, 0.0), (1.0, 0.0), (3.0, 0.0)],
+    )
+    v.ground_history_timestamps_s = deque([0.0, 1.0, 3.0], maxlen=30)
+
+    profile = compute_vehicle_kinematics(v, fps=30.0)
+
+    assert profile.speed_mps == pytest.approx(1.0)
+
+
 def test_gate_disabled_identical_baseline():
     """
     Scenario 6: When kinematic_gate_enabled is False, collision detector behaves

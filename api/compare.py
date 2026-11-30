@@ -48,7 +48,12 @@ def run_pipeline_simulation(
             if not ret:
                 break
             total_processed += 1
-            _, telemetry, _ = processor.process(frame, frame_idx=idx, current_fps=fps)
+            _, telemetry, _ = processor.process(
+                frame,
+                frame_idx=idx,
+                current_fps=fps,
+                video_time_s=idx / fps,
+            )
 
             # Check events for frame ranges
             for ev in telemetry.events:

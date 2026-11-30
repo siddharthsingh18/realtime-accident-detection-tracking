@@ -112,39 +112,74 @@ def compute_vehicle_kinematics(
             is_calibrated=False,
         )
 
-    dt = 1.0 / fps
     raw_pts = list(ground_history)
     n = len(raw_pts)
+    timestamps = list(getattr(vehicle, "ground_history_timestamps_s", []))
+    use_timestamps = (
+        len(timestamps) == n
+        and all(later > earlier for earlier, later in zip(timestamps, timestamps[1:]))
+    )
+    fallback_dt = 1.0 / fps
 
     # Current velocity over recent window (mitigating 1-frame jitter without boundary bias)
     k = min(3, n - 1)
     dx = raw_pts[-1][0] - raw_pts[-1 - k][0]
     dy = raw_pts[-1][1] - raw_pts[-1 - k][1]
-    vx = dx / (k * dt)
-    vy = dy / (k * dt)
+    elapsed = (
+        timestamps[-1] - timestamps[-1 - k]
+        if use_timestamps
+        else k * fallback_dt
+    )
+    vx = dx / elapsed
+    vy = dy / elapsed
     curr_speed = math.hypot(vx, vy)
 
     # Acceleration and peak deceleration over lookback window
-    max_frames = max(2, int(round(fps * lookback_window_s)))
-    window_pts = raw_pts[-max_frames:]
+    if use_timestamps:
+        start_idx = n - 1
+        cutoff = timestamps[-1] - lookback_window_s
+        while start_idx > 0 and timestamps[start_idx - 1] >= cutoff:
+            start_idx -= 1
+        if start_idx == n - 1:
+            start_idx = max(0, n - 2)
+    else:
+        max_frames = max(2, int(round(fps * lookback_window_s)))
+        start_idx = max(0, n - max_frames)
+    window_pts = raw_pts[start_idx:]
+    window_timestamps = timestamps[start_idx:] if use_timestamps else []
     speeds: List[float] = []
+    speed_times: List[float] = []
 
     for i in range(1, len(window_pts)):
         k_step = min(2, i)
         seg_dx = window_pts[i][0] - window_pts[i - k_step][0]
         seg_dy = window_pts[i][1] - window_pts[i - k_step][1]
-        seg_speed = math.hypot(seg_dx, seg_dy) / (k_step * dt)
+        interval = (
+            window_timestamps[i] - window_timestamps[i - k_step]
+            if use_timestamps
+            else k_step * fallback_dt
+        )
+        seg_speed = math.hypot(seg_dx, seg_dy) / interval
         speeds.append(seg_speed)
+        speed_times.append(
+            window_timestamps[i] if use_timestamps else i * fallback_dt
+        )
 
     curr_accel = 0.0
     peak_decel = 0.0
 
     if len(speeds) >= 2:
-        curr_accel = (speeds[-1] - speeds[-2]) / dt
+        last_interval = speed_times[-1] - speed_times[-2]
+        if last_interval <= 0:
+            last_interval = fallback_dt
+        curr_accel = (speeds[-1] - speeds[-2]) / last_interval
         # Peak deceleration across the lookback window:
         # A drop in speed from earlier to later gives positive deceleration.
         for i in range(len(speeds) - 1):
-            decel_val = (speeds[i] - speeds[i + 1]) / dt
+            interval = speed_times[i + 1] - speed_times[i]
+            if interval <= 0:
+                interval = fallback_dt
+            decel_val = (speeds[i] - speeds[i + 1]) / interval
             if decel_val > peak_decel:
                 peak_decel = decel_val
     elif len(speeds) == 1:
@@ -233,27 +268,61 @@ def compute_pair_kinematics(
 
     # 4. Relative speed before vs after contact
     # Examine past ground history
-    dt = 1.0 / max(1.0, fps)
     pts1 = list(getattr(v1, "ground_history", []))
     pts2 = list(getattr(v2, "ground_history", []))
-    window_frames = max(3, int(round(fps * lookback_window_s)))
-
     min_len = min(len(pts1), len(pts2))
-    effective_window = min(min_len, window_frames)
+    pts1 = pts1[-min_len:]
+    pts2 = pts2[-min_len:]
+    timestamps1 = list(getattr(v1, "ground_history_timestamps_s", []))
+    timestamps2 = list(getattr(v2, "ground_history_timestamps_s", []))
+    timestamps1 = timestamps1[-min_len:]
+    timestamps2 = timestamps2[-min_len:]
+    use_timestamps = (
+        len(timestamps1) == len(pts1)
+        and len(timestamps2) == len(pts2)
+        and min_len >= 2
+        and timestamps1[-1] > timestamps1[-min_len]
+        and timestamps2[-1] > timestamps2[-min_len]
+    )
+    fallback_dt = 1.0 / max(1.0, fps)
+    if use_timestamps:
+        effective_window = min_len
+        window_start_time = min(timestamps1[-1], timestamps2[-1]) - lookback_window_s
+        while (
+            effective_window > 2
+            and max(
+                timestamps1[min_len - effective_window],
+                timestamps2[min_len - effective_window],
+            ) < window_start_time
+        ):
+            effective_window -= 1
+    else:
+        window_frames = max(3, int(round(fps * lookback_window_s)))
+        effective_window = min(min_len, window_frames)
 
     rel_speed_before = None
     rel_speed_after = math.hypot(v1_vec[0] - v2_vec[0], v1_vec[1] - v2_vec[1])
     rel_speed_drop = 0.0
 
-    if effective_window >= 4:
+    if effective_window >= 3:
         # Before contact: initial segment of the lookback window
         start_idx = max(0, min_len - effective_window)
         mid_idx = start_idx + 1
 
-        dx1_b = (pts1[mid_idx][0] - pts1[start_idx][0]) / dt
-        dy1_b = (pts1[mid_idx][1] - pts1[start_idx][1]) / dt
-        dx2_b = (pts2[mid_idx][0] - pts2[start_idx][0]) / dt
-        dy2_b = (pts2[mid_idx][1] - pts2[start_idx][1]) / dt
+        dt1 = (
+            timestamps1[-min_len + mid_idx] - timestamps1[-min_len + start_idx]
+            if use_timestamps else fallback_dt
+        )
+        dt2 = (
+            timestamps2[-min_len + mid_idx] - timestamps2[-min_len + start_idx]
+            if use_timestamps else fallback_dt
+        )
+        dt1 = dt1 if dt1 > 0 else fallback_dt
+        dt2 = dt2 if dt2 > 0 else fallback_dt
+        dx1_b = (pts1[mid_idx][0] - pts1[start_idx][0]) / dt1
+        dy1_b = (pts1[mid_idx][1] - pts1[start_idx][1]) / dt1
+        dx2_b = (pts2[mid_idx][0] - pts2[start_idx][0]) / dt2
+        dy2_b = (pts2[mid_idx][1] - pts2[start_idx][1]) / dt2
 
         rel_vx_b = dx1_b - dx2_b
         rel_vy_b = dy1_b - dy2_b
@@ -481,7 +550,14 @@ def evaluate_candidate_motion(
     )
 
     # 2. Extract observation duration & lifetime kinematics
-    durations = [getattr(v, "total_frames_seen", 1) / effective_fps for v in matched_vehicles]
+    durations = []
+    for vehicle in matched_vehicles:
+        first_seen_s = getattr(vehicle, "first_timestamp_s", None)
+        last_seen_s = getattr(vehicle, "last_timestamp_s", None)
+        if first_seen_s is not None and last_seen_s is not None and last_seen_s > first_seen_s:
+            durations.append(last_seen_s - first_seen_s)
+        else:
+            durations.append(getattr(vehicle, "total_frames_seen", 1) / effective_fps)
     max_duration_s = max(durations)
     max_frames_seen = max(getattr(v, "total_frames_seen", 1) for v in matched_vehicles)
 

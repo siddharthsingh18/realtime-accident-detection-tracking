@@ -40,6 +40,8 @@ class TrackedVehicle:
         class_id: int,
         class_name: str,
         max_history: int = 150,
+        history_window_seconds: float = 5.0,
+        timestamp_s: float = 0.0,
     ):
         self.track_id = track_id
         self.bbox = bbox  # [x1, y1, x2, y2]
@@ -48,8 +50,14 @@ class TrackedVehicle:
         self.class_name = class_name
         self.is_suppressed = False
         self.accident_id: Optional[int] = None
-        self.history: deque = deque(maxlen=max_history)
-        self.ground_history: deque = deque(maxlen=max_history)
+        history_capacity = max(150, max_history)
+        self.history: deque = deque(maxlen=history_capacity)
+        self.history_timestamps_s: deque = deque(maxlen=history_capacity)
+        self.ground_history: deque = deque(maxlen=history_capacity)
+        self.ground_history_timestamps_s: deque = deque(maxlen=history_capacity)
+        self.history_window_seconds = history_window_seconds
+        self.first_timestamp_s = timestamp_s
+        self.last_timestamp_s = timestamp_s
         self.speed_history_kmh: deque = deque(maxlen=5)
         self.speed_px_s: float = 0.0
         self.speed_kmh: Optional[float] = None
@@ -66,7 +74,7 @@ class TrackedVehicle:
         self.interacting_track_ids: Set[int] = set()
         self.recent_headings: deque = deque(maxlen=10)
 
-        self.update_centroid(bbox)
+        self.update_centroid(bbox, timestamp_s)
 
     @property
     def centroid(self) -> List[float]:
@@ -79,12 +87,36 @@ class TrackedVehicle:
         x1, y1, x2, y2 = self.bbox
         return [(x1 + x2) / 2.0, y2]
 
-    def update_centroid(self, bbox: List[float]):
+    def update_centroid(self, bbox: List[float], timestamp_s: Optional[float] = None):
+        if timestamp_s is None:
+            timestamp_s = self.last_timestamp_s
         self.bbox = bbox
         self.history.append(self.centroid)
+        self.history_timestamps_s.append(timestamp_s)
+        self.last_timestamp_s = timestamp_s
+        self._trim_time_history(self.history, self.history_timestamps_s, timestamp_s)
 
-    def update_ground_position(self, gx: float, gy: float):
+    def update_ground_position(
+        self,
+        gx: float,
+        gy: float,
+        timestamp_s: Optional[float] = None,
+    ):
+        if timestamp_s is None:
+            timestamp_s = self.last_timestamp_s
         self.ground_history.append((gx, gy))
+        self.ground_history_timestamps_s.append(timestamp_s)
+        self._trim_time_history(
+            self.ground_history,
+            self.ground_history_timestamps_s,
+            timestamp_s,
+        )
+
+    def _trim_time_history(self, values: deque, timestamps: deque, now_s: float) -> None:
+        cutoff = now_s - self.history_window_seconds
+        while len(values) > 2 and timestamps and timestamps[0] < cutoff:
+            values.popleft()
+            timestamps.popleft()
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -127,6 +159,7 @@ class VehicleTracker:
         calibrator: Optional[Any] = None,
         fps: float = 30.0,
         imgsz: int = 640,
+        half_precision: bool = False,
         with_reid: bool = False,
     ):
         self.model = vehicle_model
@@ -139,12 +172,19 @@ class VehicleTracker:
         self.calibrator = calibrator
         self.fps = fps
         self.imgsz = imgsz
+        self.half_precision = half_precision
         self.with_reid = with_reid
 
         # Active tracks dictionary: track_id -> TrackedVehicle
         self.active_tracks: Dict[int, TrackedVehicle] = {}
+        self.last_update_timestamp_s: Optional[float] = None
 
-    def update(self, frame: np.ndarray, fps: Optional[float] = None) -> List[TrackedVehicle]:
+    def update(
+        self,
+        frame: np.ndarray,
+        fps: Optional[float] = None,
+        timestamp_s: Optional[float] = None,
+    ) -> List[TrackedVehicle]:
         """
         Runs BoT-SORT tracking on the current frame.
         Computes vehicle speed in pixels/sec and km/h (if calibrated).
@@ -152,6 +192,12 @@ class VehicleTracker:
         """
         effective_fps = fps if fps is not None and fps > 0 else self.fps
         dt = 1.0 / effective_fps if effective_fps > 0 else (1.0 / 30.0)
+        current_timestamp_s = (
+            float(timestamp_s)
+            if timestamp_s is not None
+            else (self.last_update_timestamp_s + dt if self.last_update_timestamp_s is not None else 0.0)
+        )
+        self.last_update_timestamp_s = current_timestamp_s
 
         # Select tracker config based on ReID flag
         tracker_cfg = (
@@ -160,6 +206,7 @@ class VehicleTracker:
             else self.tracker_type
         )
 
+        precision_options = {"quantize": 16} if self.half_precision else {}
         results = self.model.track(
             source=frame,
             persist=True,
@@ -170,6 +217,7 @@ class VehicleTracker:
             device=self.device,
             imgsz=self.imgsz,
             verbose=False,
+            **precision_options,
         )
 
         current_frame_tracks: List[TrackedVehicle] = []
@@ -196,7 +244,7 @@ class VehicleTracker:
             if track_id in self.active_tracks:
                 vehicle = self.active_tracks[track_id]
                 vehicle.total_frames_seen += 1
-                vehicle.update_centroid(xyxy)
+                vehicle.update_centroid(xyxy, current_timestamp_s)
                 vehicle.conf = conf
                 vehicle.is_suppressed = False  # Reset each frame before spatial logic
                 vehicle.accident_id = None
@@ -208,6 +256,8 @@ class VehicleTracker:
                     class_id=cls_id,
                     class_name=cls_name,
                     max_history=self.max_history,
+                    history_window_seconds=max(1.0 / self.fps, self.max_history / self.fps),
+                    timestamp_s=current_timestamp_s,
                 )
                 self.active_tracks[track_id] = vehicle
 
@@ -217,9 +267,12 @@ class VehicleTracker:
             # 1. Pixel-based speed calculation (fallback / uncalibrated)
             if len(vehicle.history) >= 2:
                 pts = list(vehicle.history)
+                history_timestamps = list(vehicle.history_timestamps_s)
                 dx = pts[-1][0] - pts[-2][0]
                 dy = pts[-1][1] - pts[-2][1]
-                inst_speed_px = float(np.hypot(dx, dy) * effective_fps)
+                elapsed_s = history_timestamps[-1] - history_timestamps[-2]
+                sample_dt = elapsed_s if elapsed_s > 0 else dt
+                inst_speed_px = float(np.hypot(dx, dy) / sample_dt)
                 vehicle.speed_px_s = inst_speed_px
 
                 # Heading analysis if moving with meaningful speed (> 10 px/s)
@@ -251,10 +304,18 @@ class VehicleTracker:
             if self.calibrator is not None:
                 try:
                     gx, gy = self.calibrator.transform_bottom_center(xyxy)
-                    vehicle.update_ground_position(gx, gy)
+                    vehicle.update_ground_position(gx, gy, current_timestamp_s)
                     if len(vehicle.ground_history) >= 2:
                         g_pts = list(vehicle.ground_history)
-                        raw_speed_kmh = self.calibrator.compute_speed_kmh(g_pts[-2], g_pts[-1], dt)
+                        ground_dt = (
+                            vehicle.ground_history_timestamps_s[-1]
+                            - vehicle.ground_history_timestamps_s[-2]
+                        )
+                        raw_speed_kmh = self.calibrator.compute_speed_kmh(
+                            g_pts[-2],
+                            g_pts[-1],
+                            ground_dt if ground_dt > 0 else sample_dt,
+                        )
                         vehicle.speed_history_kmh.append(raw_speed_kmh)
                         # Smooth speed using median of recent frames to reduce detector jitter
                         vehicle.speed_kmh = float(np.median(vehicle.speed_history_kmh))
@@ -313,3 +374,4 @@ class VehicleTracker:
     def reset(self):
         """Reset all tracked state."""
         self.active_tracks.clear()
+        self.last_update_timestamp_s = None

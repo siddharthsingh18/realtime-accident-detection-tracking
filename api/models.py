@@ -53,6 +53,13 @@ class PipelineSettings(BaseModel):
     device: Literal["auto", "cpu", "mps", "cuda"] = Field("auto", description="Compute device")
     inference_backend: Literal["pytorch", "onnx"] = Field("pytorch", description="Inference runtime backend: pytorch or onnx")
     imgsz: int = Field(640, description="Inference image resolution (e.g. 640, 960, 1280)")
+    half_precision: bool = Field(False, description="Use half precision on supported MPS/PyTorch models")
+    accident_inference_interval: int = Field(1, ge=1, le=120, description="Run accident inference every N input frames")
+    accident_min_vehicle_distance_px: float = Field(0.0, ge=0.0, le=4096.0, description="Run accident inference only when a vehicle pair is within this pixel distance; zero disables the gate")
+    preview_jpeg_quality: int = Field(80, ge=1, le=100, description="Preview JPEG quality")
+    preview_max_width: int = Field(0, ge=0, le=4096, description="Maximum preview width; zero preserves source resolution")
+    async_preview_queue: bool = Field(False, description="Encode and send previews through a bounded latest-frame queue")
+    min_analyzed_fps: float = Field(8.0, ge=0.1, le=120.0, description="Warn when effective analyzed FPS falls below this value")
     sahi: SahiSettings = Field(default_factory=SahiSettings, description="SAHI sliced inference settings")
     with_reid: bool = Field(False, description="Enable BoT-SORT ReID appearance embeddings")
     deceleration_threshold_kmh: float = Field(35.0, ge=5.0, le=150.0, description="Deceleration drop threshold in km/h for calibrated cameras")
@@ -85,6 +92,7 @@ class SessionCreateResponse(BaseModel):
     total_frames: Optional[int] = None
     fps: float
     message: str
+    output_url: Optional[str] = None
 
 
 class TrackTelemetry(BaseModel):

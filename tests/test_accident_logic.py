@@ -261,6 +261,72 @@ def test_n_hits_within_window_confirms_zone_and_on_confirm_fires_once():
     assert confirm_count == 1
 
 
+@pytest.mark.parametrize("fps", [4, 10, 30])
+def test_time_based_confirmation_is_rate_independent(fps):
+    manager = AccidentPersistenceManager(
+        confirm_hits=6,
+        confirm_seconds=0.2,
+        confirm_window_seconds=0.35,
+    )
+    detection = [{"bbox": [10, 10, 40, 40], "conf": 0.9}]
+
+    confirmed_at = None
+    for frame_idx in range(fps * 2):
+        timestamp_s = frame_idx / fps
+        zones = manager.update(detection, timestamp_s=timestamp_s)
+        if zones:
+            confirmed_at = timestamp_s
+            break
+
+    assert confirmed_at is not None
+    assert 0.2 <= confirmed_at <= 0.45
+
+
+def test_time_based_confirmation_handles_irregular_gaps_without_bridging_old_hits():
+    manager = AccidentPersistenceManager(
+        confirm_hits=6,
+        confirm_seconds=0.2,
+        confirm_window_seconds=0.3,
+    )
+    detection = [{"bbox": [10, 10, 40, 40], "conf": 0.9}]
+
+    assert not manager.update(detection, timestamp_s=0.0)
+    assert not manager.update(detection, timestamp_s=0.08)
+    assert not manager.update([], timestamp_s=0.5)
+    assert manager.all_zones() == []
+    assert not manager.update(detection, timestamp_s=0.58)
+    assert not manager.update(detection, timestamp_s=0.71)
+    assert manager.update(detection, timestamp_s=0.8)
+
+
+def test_time_based_persistence_and_tentative_grace_use_elapsed_video_time():
+    tentative = AccidentPersistenceManager(
+        confirm_seconds=0.2,
+        confirm_window_seconds=0.35,
+        tentative_grace_seconds=0.1,
+        persistence_seconds=0.5,
+    )
+    detection = [{"bbox": [10, 10, 40, 40], "conf": 0.9}]
+    tentative.update(detection, timestamp_s=0.0)
+    tentative.update([], timestamp_s=0.09)
+    assert len(tentative.all_zones()) == 1
+    tentative.update([], timestamp_s=0.11)
+    assert tentative.all_zones() == []
+
+    active = AccidentPersistenceManager(
+        confirm_seconds=0.2,
+        confirm_window_seconds=0.35,
+        persistence_seconds=0.5,
+    )
+    active.update(detection, timestamp_s=0.0)
+    active.update(detection, timestamp_s=0.2)
+    assert active.confirmed_zones()[0].status == "ACTIVE"
+    active.update([], timestamp_s=0.6)
+    assert active.confirmed_zones()[0].status == "MAINTAINED"
+    active.update([], timestamp_s=0.71)
+    assert active.confirmed_zones() == []
+
+
 def test_confirmed_zone_survives_short_gap_recovers_to_active_and_removed_after_timeout():
     """3. A confirmed zone survives a short gap (MAINTAINED), recovers to ACTIVE, and is removed after the timeout."""
     mgr = AccidentPersistenceManager(confirm_hits=2, confirm_window=4, persistence_frames=3)

@@ -43,6 +43,7 @@ def get_shared_detector(
     device: Optional[str] = None,
     backend: str = "pytorch",
     imgsz: int = 640,
+    half_precision: bool = False,
     sahi_enabled: bool = False,
     sahi_slice_size: int = 640,
     sahi_overlap_ratio: float = 0.20,
@@ -52,15 +53,16 @@ def get_shared_detector(
     global _loaded_detector, _detector_initialization_failed
     dev_key = (
         f"{device or 'auto'}_{backend.lower()}_{imgsz}_{sahi_enabled}_"
-        f"{sahi_slice_size}_{sahi_overlap_ratio}_{sahi_merge_iou}_{sahi_interval}"
+        f"{half_precision}_{sahi_slice_size}_{sahi_overlap_ratio}_{sahi_merge_iou}_{sahi_interval}"
     )
     with _detector_cache_lock:
         if dev_key not in _detector_cache:
             logger.info(
-                "Loading shared DualDetector for device: %s, backend: %s, imgsz: %s, sahi: %s",
+                "Loading shared DualDetector for device: %s, backend: %s, imgsz: %s, half: %s, sahi: %s",
                 device or "auto",
                 backend,
                 imgsz,
+                half_precision,
                 sahi_enabled,
             )
             accident_path = "models/accident_yolo11s.onnx" if backend.lower() == "onnx" and os.path.exists("models/accident_yolo11s.onnx") else "models/accident_yolo11s.pt"
@@ -72,6 +74,7 @@ def get_shared_detector(
                     device=None if device in (None, "auto") else device,
                     backend=backend,
                     imgsz=imgsz,
+                    half_precision=half_precision,
                     sahi_enabled=sahi_enabled,
                     sahi_slice_size=sahi_slice_size,
                     sahi_overlap_ratio=sahi_overlap_ratio,
@@ -132,6 +135,10 @@ class FrameProcessor:
         self.confirm_hits = seconds_to_frames(self.settings.confirm_seconds, self.fps)
         self.tentative_grace = seconds_to_frames(self.settings.tentative_grace_seconds, self.fps)
         self.confirm_window = max(self.confirm_hits + 3, 8)
+        self.confirm_window_seconds = max(
+            self.settings.confirm_seconds + self.settings.tentative_grace_seconds,
+            self.settings.confirm_seconds * 1.5,
+        )
 
         # Camera homography calibration (if available)
         self.calibrator = load_camera_calibration(self.camera_id)
@@ -143,6 +150,7 @@ class FrameProcessor:
             device=self.settings.device,
             backend=self.settings.inference_backend,
             imgsz=self.settings.imgsz,
+            half_precision=self.settings.half_precision,
             sahi_enabled=self.settings.sahi.enabled,
             sahi_slice_size=self.settings.sahi.slice_size,
             sahi_overlap_ratio=self.settings.sahi.overlap_ratio,
@@ -151,6 +159,8 @@ class FrameProcessor:
         )
         self.detector.accident_conf = self.settings.accident_conf
         self.detector.vehicle_conf = self.settings.vehicle_conf
+        self.detector.accident_inference_interval = self.settings.accident_inference_interval
+        self.detector.accident_min_vehicle_distance_px = self.settings.accident_min_vehicle_distance_px
 
         # Each camera session gets a dedicated YOLO vehicle model to ensure BoT-SORT
         # tracking state and optical flow pyramids remain fully isolated across concurrent cameras.
@@ -168,6 +178,7 @@ class FrameProcessor:
             fps=self.fps,
             imgsz=self.settings.imgsz,
             with_reid=self.settings.with_reid,
+            half_precision=self.settings.half_precision,
         )
 
         self.persistence_mgr = AccidentPersistenceManager(
@@ -177,6 +188,10 @@ class FrameProcessor:
             confirm_hits=self.confirm_hits,
             confirm_window=self.confirm_window,
             tentative_grace=self.tentative_grace,
+            confirm_seconds=self.settings.confirm_seconds,
+            confirm_window_seconds=self.confirm_window_seconds,
+            persistence_seconds=self.settings.persistence_seconds,
+            tentative_grace_seconds=self.settings.tentative_grace_seconds,
         )
 
         kg = self.settings.kinematic_gate
@@ -215,10 +230,17 @@ class FrameProcessor:
         self.last_frame_time = time.time()
 
     def update_settings(self, new_settings: PipelineSettings):
+        if new_settings.half_precision and (
+            new_settings.inference_backend != "pytorch" or self.detector.device != "mps"
+        ):
+            raise ValueError("Half precision is supported only with the PyTorch backend on MPS.")
         self.settings = new_settings
         self.detector.accident_conf = new_settings.accident_conf
         self.detector.vehicle_conf = new_settings.vehicle_conf
+        self.detector.accident_inference_interval = new_settings.accident_inference_interval
+        self.detector.accident_min_vehicle_distance_px = new_settings.accident_min_vehicle_distance_px
         self.detector.imgsz = new_settings.imgsz
+        self.detector.half_precision = new_settings.half_precision
         self.detector.sahi_enabled = new_settings.sahi.enabled
         self.detector.sahi_slice_size = new_settings.sahi.slice_size
         self.detector.sahi_overlap_ratio = new_settings.sahi.overlap_ratio
@@ -226,17 +248,26 @@ class FrameProcessor:
         self.detector.sahi_interval = new_settings.sahi.slice_every_n_frames
         self.tracker.conf = new_settings.vehicle_conf
         self.tracker.imgsz = new_settings.imgsz
+        self.tracker.half_precision = new_settings.half_precision
         self.tracker.with_reid = new_settings.with_reid
 
         self.persistence_frames = seconds_to_frames(new_settings.persistence_seconds, self.fps)
         self.confirm_hits = seconds_to_frames(new_settings.confirm_seconds, self.fps)
         self.tentative_grace = seconds_to_frames(new_settings.tentative_grace_seconds, self.fps)
         self.confirm_window = max(self.confirm_hits + 3, 8)
+        self.confirm_window_seconds = max(
+            new_settings.confirm_seconds + new_settings.tentative_grace_seconds,
+            new_settings.confirm_seconds * 1.5,
+        )
 
         self.persistence_mgr.persistence_frames = self.persistence_frames
         self.persistence_mgr.confirm_hits = self.confirm_hits
         self.persistence_mgr.confirm_window = self.confirm_window
         self.persistence_mgr.tentative_grace = self.tentative_grace
+        self.persistence_mgr.confirm_seconds = new_settings.confirm_seconds
+        self.persistence_mgr.confirm_window_seconds = self.confirm_window_seconds
+        self.persistence_mgr.persistence_seconds = new_settings.persistence_seconds
+        self.persistence_mgr.tentative_grace_seconds = new_settings.tentative_grace_seconds
         self.persistence_mgr.iou_match_threshold = new_settings.iou_threshold
         self.collision_detector.deceleration_threshold = new_settings.deceleration_threshold_px
         self.collision_detector.deceleration_threshold_kmh = new_settings.deceleration_threshold_kmh
@@ -273,10 +304,19 @@ class FrameProcessor:
         timestamp_ms: Optional[int] = None,
         frame_idx: int = 0,
         current_fps: Optional[float] = None,
+        video_time_s: Optional[float] = None,
+        encode_preview: bool = True,
     ) -> Tuple[bytes, TelemetryMessage, np.ndarray]:
         t0 = time.time()
+        has_source_timestamp = timestamp_ms is not None
         if timestamp_ms is None:
             timestamp_ms = int(time.time() * 1000)
+        if video_time_s is None:
+            video_time_s = (
+                timestamp_ms / 1000.0
+                if has_source_timestamp
+                else frame_idx / self.fps
+            )
 
         effective_fps = current_fps or self.fps
         h, w = frame.shape[:2]
@@ -285,14 +325,31 @@ class FrameProcessor:
         # Guarded by _inference_lock to ensure thread-safe forward passes on CPU across concurrent streams
         with _inference_lock:
             t_v0 = time.time()
-            tracked_vehicles = self.tracker.update(frame, fps=effective_fps)
+            tracked_vehicles = self.tracker.update(
+                frame,
+                fps=effective_fps,
+                timestamp_s=video_time_s,
+            )
             for v in tracked_vehicles:
                 self.unique_vehicle_ids.add(v.track_id)
             t_vehicle = (time.time() - t_v0) * 1000
 
             t_a0 = time.time()
             try:
-                raw_accidents = self.detector.detect_accidents(frame, frame_idx=frame_idx)
+                run_accident_inference = frame_idx % self.settings.accident_inference_interval == 0
+                proximity_threshold = self.settings.accident_min_vehicle_distance_px
+                if run_accident_inference and proximity_threshold > 0:
+                    centroids = [vehicle.centroid for vehicle in tracked_vehicles]
+                    run_accident_inference = any(
+                        float(np.hypot(a[0] - b[0], a[1] - b[1])) <= proximity_threshold
+                        for index, a in enumerate(centroids)
+                        for b in centroids[index + 1 :]
+                    )
+                raw_accidents = (
+                    self.detector.detect_accidents(frame, frame_idx=frame_idx)
+                    if run_accident_inference
+                    else []
+                )
             except TypeError:
                 raw_accidents = self.detector.detect_accidents(frame)
             t_accident = (time.time() - t_a0) * 1000
@@ -300,7 +357,11 @@ class FrameProcessor:
         # 3. Collision Heuristic + Ignore Region Filter + Confirmation Logic
         t_l0 = time.time()
         if self.settings.use_collision_heuristic:
-            collisions = self.collision_detector.detect(tracked_vehicles, fps=effective_fps)
+            collisions = self.collision_detector.detect(
+                tracked_vehicles,
+                fps=effective_fps,
+                timestamp_s=video_time_s,
+            )
         else:
             collisions = []
 
@@ -343,7 +404,10 @@ class FrameProcessor:
                     filtered_candidates.append(cand)
             all_candidates = filtered_candidates
 
-        confirmed_accidents = self.persistence_mgr.update(all_candidates)
+        confirmed_accidents = self.persistence_mgr.update(
+            all_candidates,
+            timestamp_s=video_time_s,
+        )
 
         # Update zone origins
         for z in confirmed_accidents:
@@ -417,7 +481,7 @@ class FrameProcessor:
             frame=frame,
             vehicles=tracked_vehicles,
             accident_zones=confirmed_accidents,
-            fps=proc_fps,
+            fps=effective_fps,
             frame_idx=frame_idx,
         )
 
@@ -474,6 +538,8 @@ class FrameProcessor:
                         "accident_model": "Custom accident detector (architecture unverified)",
                         "vehicle_model": "YOLO11n (models/yolo11n.pt)",
                         "tracker": "BoT-SORT",
+                        "effective_analyzed_fps": round(effective_fps, 1),
+                        "below_min_analyzed_fps": effective_fps < self.settings.min_analyzed_fps,
                     }
                     db.insert_incident(
                         incident_id=inc_id,
@@ -554,8 +620,12 @@ class FrameProcessor:
                     now_iso = datetime.now(timezone.utc).isoformat()
                     db.update_incident_cleared(inc_id, cleared_at=now_iso)
 
-        ret, jpeg_buffer = cv2.imencode(".jpg", annotated_frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
-        jpeg_bytes = jpeg_buffer.tobytes() if ret else b""
+        preview_h, preview_w = h, w
+        max_width = self.settings.preview_max_width
+        if max_width > 0 and w > max_width:
+            preview_h = max(1, round(h * max_width / w))
+            preview_w = max_width
+        jpeg_bytes = self.encode_preview(annotated_frame) if encode_preview else b""
         t_render = (time.time() - t_r0) * 1000
 
         # Build detailed TrackTelemetry
@@ -611,10 +681,10 @@ class FrameProcessor:
         telemetry = TelemetryMessage(
             frame_idx=frame_idx,
             total_frames=self.total_frames,
-            fps=round(proc_fps, 1),
+            fps=round(effective_fps, 1),
             timestamp_ms=timestamp_ms,
             camera_id=self.camera_id,
-            frame_size=FrameSize(w=w, h=h),
+            frame_size=FrameSize(w=preview_w, h=preview_h),
             vehicles_in_frame=len(tracked_vehicles),
             vehicles_total_unique=len(self.unique_vehicle_ids),
             confirmed_accidents=len(confirmed_accidents),
@@ -627,3 +697,23 @@ class FrameProcessor:
         )
 
         return jpeg_bytes, telemetry, annotated_frame
+
+    def encode_preview(self, frame: np.ndarray) -> bytes:
+        preview_frame = frame
+        max_width = self.settings.preview_max_width
+        height, width = frame.shape[:2]
+        if max_width > 0 and width > max_width:
+            preview_height = max(1, round(height * max_width / width))
+            preview_frame = cv2.resize(
+                frame,
+                (max_width, preview_height),
+                interpolation=cv2.INTER_AREA,
+            )
+        ret, jpeg_buffer = cv2.imencode(
+            ".jpg",
+            preview_frame,
+            [cv2.IMWRITE_JPEG_QUALITY, self.settings.preview_jpeg_quality],
+        )
+        if not ret:
+            raise RuntimeError("Failed to encode preview frame as JPEG")
+        return jpeg_buffer.tobytes()
