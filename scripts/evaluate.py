@@ -189,8 +189,26 @@ def run_evaluation(
     with_reid: bool = False,
     conf_threshold: Optional[float] = None,
     confirm_hits: Optional[int] = None,
+    preset: str = "baseline",
     results_root: str = "eval/results",
 ) -> Dict[str, Any]:
+    config_path = os.path.join(eval_dir, "..", "config.yaml")
+    config_path = os.path.normpath(config_path)
+    preset_values: Dict[str, Any] = {}
+    if os.path.exists(config_path):
+        with open(config_path, "r", encoding="utf-8") as f:
+            root_cfg = yaml.safe_load(f) or {}
+        preset_values = (root_cfg.get("presets") or {}).get(preset, {})
+        if not preset_values:
+            raise ValueError(f"Unknown evaluation preset '{preset}'")
+    else:
+        preset_values = {
+            "baseline": {"accident_conf": 0.40, "confirm_seconds": 0.17, "confirm_hits": 5},
+            "conservative": {"accident_conf": 0.50, "confirm_seconds": 0.20, "confirm_hits": 6},
+        }.get(preset, {})
+        if not preset_values:
+            raise ValueError(f"Unknown evaluation preset '{preset}'")
+
     valid, errors, clip_count = validate_dataset(eval_dir)
     if not valid:
         print("❌ Dataset validation failed:")
@@ -236,6 +254,8 @@ def run_evaluation(
         inference_backend=backend,
         imgsz=imgsz,
         with_reid=with_reid,
+        accident_conf=preset_values["accident_conf"],
+        confirm_seconds=preset_values["confirm_seconds"],
     )
     if sahi:
         settings.sahi.enabled = True
@@ -372,6 +392,8 @@ def run_evaluation(
         "run_id": run_id,
         "timestamp_utc": now_ts,
         "backend": backend,
+        "preset": preset,
+        "preset_config": preset_values,
         "is_smoke_test": len(all_clips) < 10,
         "config": settings.model_dump(),
         "summary_all": metrics_all,
@@ -429,6 +451,7 @@ def build_markdown_report(data: Dict[str, Any]) -> str:
         f"# Pipeline Evaluation Report: `{data['run_id']}`\n",
         smoke_warn,
         f"- **Runtime Backend**: `{data['backend'].upper()}`",
+        f"- **Preset**: `{data.get('preset', 'baseline')}`",
         f"- **Timestamp**: `{data['timestamp_utc']}` UTC",
         f"- **Total Clips**: `{all_sum['summary']['total_clips']}` ({all_sum['summary']['total_crashes']} crashes, {all_sum['summary']['total_normals']} normal clips)",
         f"- **Normal Video Duration**: `{all_sum['summary']['normal_duration_hours']:.2f} hours` ({all_sum['summary']['normal_duration_sec']:.1f}s)",
@@ -509,6 +532,7 @@ def main():
     parser.add_argument("--with-reid", action="store_true", help="Enable BoT-SORT ReID appearance embeddings")
     parser.add_argument("--conf-threshold", type=float, default=None, help="Accident confidence threshold override")
     parser.add_argument("--confirm-hits", type=int, default=None, help="Confirm hits frame count override")
+    parser.add_argument("--preset", choices=["baseline", "conservative"], default="baseline", help="Named evaluation settings preset")
     parser.add_argument("--split", default="all", choices=["all", "dev", "test"], help="Dataset split to evaluate")
     parser.add_argument("--max-frames", type=int, default=0, help="Max frames per clip (0 for complete clip)")
     args = parser.parse_args()
@@ -525,6 +549,7 @@ def main():
         with_reid=args.with_reid,
         conf_threshold=args.conf_threshold,
         confirm_hits=args.confirm_hits,
+        preset=args.preset,
     )
 
 

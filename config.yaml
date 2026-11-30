@@ -5,6 +5,20 @@
 # Hardware Device: "cuda", "cpu", or "auto"
 device: "auto"
 
+# Shipped parameter presets. Select in evaluation with --preset.
+# "baseline" is the known compatibility default.
+# "conservative" uses more sustained detector agreement to reduce false alarms.
+default_preset: "baseline"
+presets:
+  baseline:
+    accident_conf: 0.40
+    confirm_seconds: 0.17
+    confirm_hits: 5
+  conservative:
+    accident_conf: 0.50
+    confirm_seconds: 0.20
+    confirm_hits: 6
+
 # Inference Runtime Backend: "pytorch" (default) or "onnx"
 inference:
   backend: "pytorch"
@@ -21,7 +35,7 @@ models:
   # Custom-trained road-accident detector; confirm architecture from checkpoint metadata.
   accident:
     weights: "models/accident_yolo11s.pt"  # Path to accident weights (falls back to yolo11s.pt)
-    conf_threshold: 0.40                  # Minimum confidence cutoff for accident detection
+    conf_threshold: 0.50                  # Conservative cutoff selected on the evaluation dev split
     iou_threshold: 0.45                   # Non-Maximum Suppression (NMS) IoU threshold
 
   # Pretrained YOLO11n for Vehicle Detection
@@ -41,9 +55,9 @@ tracker:
 # Spatial Filtering & Confirmation State Machine Logic
 logic:
   persistence_seconds: 0.50               # Seconds to hold confirmed accident box during temporary loss (~15 frames @ 30fps)
-  confirm_seconds: 0.17                   # Seconds of detection required for confirmation (~5 frames @ 30fps)
+  confirm_seconds: 0.20               # Seconds of detection required for confirmation (~6 frames @ 30fps)
   tentative_grace_seconds: 0.07           # Seconds before dropping an unconfirmed tentative zone (~2 frames @ 30fps)
-  confirm_hits: 5                         # Minimum hits in window to confirm a zone (ACTIVE)
+  confirm_hits: 6                         # Minimum hits in window to confirm a zone (ACTIVE)
   confirm_window: 8                       # Window size (frames) evaluated for confirmation hits
   tentative_grace: 2                      # Lost frames before discarding a TENTATIVE zone
   persistence_frames: 15                  # Backward compatibility fallback for persistence frame count
