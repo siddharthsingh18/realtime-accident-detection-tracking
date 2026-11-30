@@ -69,11 +69,11 @@ describe("Grouped Navigation and Developer Tools Layout", () => {
     expect(screen.getByText("ADMINISTRATION")).toBeInTheDocument();
 
     // Standard items
-    expect(screen.getByText("Live Wall")).toBeInTheDocument();
-    expect(screen.getByText("Tactical Map")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Live Wall" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Tactical Map" })).not.toBeInTheDocument();
     expect(screen.getByText("Focus View")).toBeInTheDocument();
     expect(screen.getByText("Incident Queue")).toBeInTheDocument();
-    expect(screen.getByText("Traffic Intel")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Traffic Intel" })).not.toBeInTheDocument();
     expect(screen.getByText("Cameras")).toBeInTheDocument();
     expect(screen.getByText("Settings")).toBeInTheDocument();
 

@@ -10,10 +10,8 @@ import { playAlertChime } from "../utils/audio";
 import { showSystemNotification } from "../utils/notifications";
 import {
   Shield,
-  Monitor,
   Eye,
   AlertCircle,
-  BarChart3,
   Camera,
   Settings,
   Bell,
@@ -23,7 +21,6 @@ import {
   HelpCircle,
   Moon,
   Sun,
-  Map as MapIcon,
   Cpu,
   Clock,
   Sparkles,
@@ -258,8 +255,6 @@ export const AppShell: React.FC = () => {
         id: "surveillance",
         label: t("nav.group_surveillance", "SURVEILLANCE"),
         items: [
-          { to: "/", label: t("nav.live_wall", "Live Wall"), icon: <Monitor className="w-4 h-4" /> },
-          { to: "/map", label: t("nav.map", "Tactical Map"), icon: <MapIcon className="w-4 h-4" /> },
           { to: `/camera/${activeCameraId}`, label: t("nav.focus_view", "Focus View"), icon: <Eye className="w-4 h-4" /> },
         ],
       },
@@ -268,7 +263,6 @@ export const AppShell: React.FC = () => {
         label: t("nav.group_incidents", "INCIDENTS"),
         items: [
           { to: "/incidents", label: t("nav.review_queue", "Incident Queue"), icon: <AlertCircle className="w-4 h-4" />, badge: unreviewedCount },
-          { to: "/analytics", label: t("nav.analytics", "Traffic Intel"), icon: <BarChart3 className="w-4 h-4" /> },
         ],
       },
     ],
