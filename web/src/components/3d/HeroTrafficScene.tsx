@@ -27,9 +27,10 @@ const RoadGrid: React.FC<{ hasAlert: boolean }> = ({ hasAlert }) => {
 
   // Explicit disposal of geometries and materials on unmount
   useEffect(() => {
+    const sceneGroup = sceneGroupRef.current;
     return () => {
-      if (sceneGroupRef.current) {
-        sceneGroupRef.current.traverse((child) => {
+      if (sceneGroup) {
+        sceneGroup.traverse((child) => {
           if ((child as THREE.Mesh).isMesh) {
             const m = child as THREE.Mesh;
             if (m.geometry) m.geometry.dispose();

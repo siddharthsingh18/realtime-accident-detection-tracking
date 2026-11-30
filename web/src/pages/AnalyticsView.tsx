@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import { api } from "../api/client";
 import { StatsResponse } from "../api/types";
 import {
@@ -26,10 +26,11 @@ import { GlassCard } from "../components/ui/GlassCard";
 // Smooth tweened counter component
 const AnimatedNumber: React.FC<{ value: number }> = ({ value }) => {
   const [current, setCurrent] = useState(0);
+  const startRef = useRef(0);
 
   useEffect(() => {
     let frameId: number;
-    const start = current;
+    const start = startRef.current;
     const end = value;
     const duration = 650;
     const startTime = performance.now();
@@ -37,7 +38,9 @@ const AnimatedNumber: React.FC<{ value: number }> = ({ value }) => {
     const step = (now: number) => {
       const progress = Math.min(1, (now - startTime) / duration);
       const ease = 1 - Math.pow(1 - progress, 3);
-      setCurrent(Math.round(start + (end - start) * ease));
+      const next = Math.round(start + (end - start) * ease);
+      startRef.current = next;
+      setCurrent(next);
       if (progress < 1) {
         frameId = requestAnimationFrame(step);
       }

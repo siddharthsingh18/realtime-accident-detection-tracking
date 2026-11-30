@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { act, render, screen, fireEvent } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { MemoryRouter, Routes, Route } from "react-router-dom";
 import "../i18n/config";
 import { AppShell } from "../components/AppShell";
@@ -31,6 +32,15 @@ vi.mock("../api/alertStream", () => ({
   connectAlertStream: vi.fn(() => () => undefined),
 }));
 
+const renderInAct = async (ui: ReactNode) => {
+  let result: ReturnType<typeof render>;
+  await act(async () => {
+    result = render(ui);
+    await Promise.resolve();
+  });
+  return result!;
+};
+
 describe("Grouped Navigation and Developer Tools Layout", () => {
   beforeEach(() => {
     localStorage.clear();
@@ -46,8 +56,8 @@ describe("Grouped Navigation and Developer Tools Layout", () => {
     localStorage.clear();
   });
 
-  it("renders the grouped sidebar with SURVEILLANCE, INCIDENTS, and ADMINISTRATION", () => {
-    render(
+  it("renders the grouped sidebar with SURVEILLANCE, INCIDENTS, and ADMINISTRATION", async () => {
+    await renderInAct(
       <MemoryRouter initialEntries={["/"]}>
         <AppShell />
       </MemoryRouter>
@@ -71,10 +81,10 @@ describe("Grouped Navigation and Developer Tools Layout", () => {
     expect(screen.getAllByText("3").length).toBeGreaterThan(0);
   });
 
-  it("hides Developer Tools (Analyze, A/B Compare, Evaluation) when devToolsEnabled is false", () => {
+  it("hides Developer Tools (Analyze, A/B Compare, Evaluation) when devToolsEnabled is false", async () => {
     useSessionStore.setState({ devToolsEnabled: false });
 
-    render(
+    await renderInAct(
       <MemoryRouter initialEntries={["/"]}>
         <AppShell />
       </MemoryRouter>
@@ -86,10 +96,10 @@ describe("Grouped Navigation and Developer Tools Layout", () => {
     expect(screen.queryByText("Evaluation")).not.toBeInTheDocument();
   });
 
-  it("keeps Developer Tools out of the sidebar when enabled", () => {
+  it("keeps Developer Tools out of the sidebar when enabled", async () => {
     useSessionStore.setState({ devToolsEnabled: true });
 
-    render(
+    await renderInAct(
       <MemoryRouter initialEntries={["/"]}>
         <AppShell />
       </MemoryRouter>
@@ -104,7 +114,7 @@ describe("Grouped Navigation and Developer Tools Layout", () => {
   it("shows the slim banner when accessing /analyze directly while devToolsEnabled is false", async () => {
     useSessionStore.setState({ devToolsEnabled: false });
 
-    render(
+    await renderInAct(
       <MemoryRouter initialEntries={["/analyze"]}>
         <Routes>
           <Route path="/" element={<AppShell />}>
@@ -123,10 +133,10 @@ describe("Grouped Navigation and Developer Tools Layout", () => {
     expect(screen.getByText("Analyze Studio Content")).toBeInTheDocument();
   });
 
-  it("does not show the slim banner on /analyze when devToolsEnabled is true", () => {
+  it("does not show the slim banner on /analyze when devToolsEnabled is true", async () => {
     useSessionStore.setState({ devToolsEnabled: true });
 
-    render(
+    await renderInAct(
       <MemoryRouter initialEntries={["/analyze"]}>
         <Routes>
           <Route path="/" element={<AppShell />}>
@@ -142,7 +152,7 @@ describe("Grouped Navigation and Developer Tools Layout", () => {
   });
 
   it("toggles developer tools in SettingsView and persists to localStorage", async () => {
-    render(
+    await renderInAct(
       <MemoryRouter initialEntries={["/settings"]}>
         <SettingsView />
       </MemoryRouter>
@@ -173,7 +183,7 @@ describe("Grouped Navigation and Developer Tools Layout", () => {
   it("shows empty state on Live Wall when no cameras are connected", async () => {
     useSessionStore.setState({ cameraTelemetry: {}, tileCameras: [] });
 
-    render(
+    await renderInAct(
       <MemoryRouter initialEntries={["/"]}>
         <LiveWall />
       </MemoryRouter>

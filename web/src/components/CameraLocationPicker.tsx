@@ -209,7 +209,7 @@ export const CameraLocationPicker: React.FC<Props> = ({ camera, onSaveLocation }
       await onSaveLocation(result.lat, result.lng, result.heading);
       setSuccessMsg("Camera location and heading saved successfully.");
       setTimeout(() => setSuccessMsg(null), 4000);
-    } catch (err) {
+    } catch {
       setValidationError("Failed to save camera location to server.");
     } finally {
       setSaving(false);

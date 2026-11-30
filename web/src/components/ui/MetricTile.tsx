@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { GlassCard } from "./GlassCard";
 import { useSessionStore } from "../../store/useSessionStore";
 
@@ -29,11 +29,12 @@ export const MetricTile: React.FC<MetricTileProps> = ({
 }) => {
   const effectsQuality = useSessionStore((state) => state.effectsQuality);
   const [displayValue, setDisplayValue] = useState<number | string>(value);
+  const displayValueRef = useRef<number | string>(value);
 
   // Smooth counter animation for numeric values
   useEffect(() => {
     if (typeof value === "number" && effectsQuality !== "off") {
-      let current = typeof displayValue === "number" ? displayValue : 0;
+      let current = typeof displayValueRef.current === "number" ? displayValueRef.current : 0;
       const target = value;
       const diff = target - current;
       if (Math.abs(diff) < 0.05) {
@@ -45,9 +46,12 @@ export const MetricTile: React.FC<MetricTileProps> = ({
         current += step;
         if ((diff > 0 && current >= target) || (diff < 0 && current <= target)) {
           setDisplayValue(target);
+          displayValueRef.current = target;
           clearInterval(interval);
         } else {
-          setDisplayValue(Math.round(current * 10) / 10);
+          const nextValue = Math.round(current * 10) / 10;
+          setDisplayValue(nextValue);
+          displayValueRef.current = nextValue;
         }
       }, 30);
       return () => clearInterval(interval);

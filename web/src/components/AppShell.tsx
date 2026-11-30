@@ -237,7 +237,7 @@ export const AppShell: React.FC = () => {
         console.error("Could not process a confirmed-incident alert:", error);
       }
     }, setAlertStreamStatus);
-  }, [addToast, setUnreviewedCount]);
+  }, [addToast, setUnreviewedCount, triggerIncidentAlert]);
 
   interface NavItem {
     to: string;
