@@ -342,7 +342,7 @@ pip install -r requirements.txt
 - Session state, the four-session concurrency limit, and WebSocket tickets are process-local. Run one API worker per instance; multiple Uvicorn workers do not share sessions or capacity. Horizontal scaling requires shared session/ticket state and coordinated inference capacity.
 - Evidence files and incident records are deployment data. Choose and document access controls, retention, backup, and deletion policies for the deployment; this repository does not enforce a universal retention period.
 
-The current checked-in evaluation report is a **two-clip smoke test** (one crash and one normal clip), not evidence of production accuracy or reliability. Its source clips are not included in this checkout, so the report is not reproducible from the repository alone. Use an authorized, larger, representative, independently held-out dataset and report false alerts per camera-hour and detection delay before making operational claims. Do not tune against the held-out split.
+The current checked-in evaluation report is a **smoke test only**: the test split has 2 clips (one crash and one normal clip), and the source MP4 files are not included in this checkout. This is not evidence of production accuracy or reliability. Use an authorized, larger, representative, independently held-out dataset and report false alarms per camera-hour, detection delay, and confidence intervals before making operational claims. Do not tune against the held-out split. The dataset needs night, rain, dense traffic, parked or towed vehicle, and queued traffic coverage.
 
 ### 2. Launch FastAPI Backend & React Console
 

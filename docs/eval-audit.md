@@ -71,3 +71,29 @@ The dataset should include at least 20 crash and 20 normal clips, with explicit 
 - parked or towed vehicles
 - queues or stop-and-go traffic
 - daytime, distant CCTV, and other existing conditions
+
+## Bundle verification
+
+Before manual chunk splitting:
+
+- Main bundle: 544.40 KB (165.71 KB gzip)
+- HeroTrafficScene: 807.40 KB (217.68 KB gzip)
+- Charts chunk: 442.83 KB (126.14 KB gzip)
+
+After manual chunk splitting:
+
+- Main bundle: 401.90 KB (120.22 KB gzip)
+- Three.js vendor: 803.38 KB (216.42 KB gzip)
+- Charts vendor: 612.30 KB (178.53 KB gzip)
+- Map vendor: 149.76 KB (43.34 KB gzip)
+- Lazy HeroTrafficScene implementation: 5.14 KB (2.07 KB gzip)
+
+The 3D scene is imported only by `AnalyzeView` through `React.lazy`. It is not imported or rendered by Live Wall or Focus View.
+
+## Final verification
+
+- Backend tests: 89 passed
+- Frontend tests: 76 passed
+- Frontend typecheck: passed
+- Frontend lint: passed with no warnings
+- Frontend production build: passed
