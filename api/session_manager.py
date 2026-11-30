@@ -41,6 +41,20 @@ class SessionState:
         self.source_path = source_path
         self.temp_file_path = temp_file_path
         self.settings = settings or PipelineSettings()
+        self.output_path = (
+            os.path.abspath(
+                os.path.join(
+                    os.path.dirname(__file__),
+                    "..",
+                    "data",
+                    "processed",
+                    f"{session_id}.mp4",
+                )
+            )
+            if source == "upload"
+            else None
+        )
+        self.output_writer: Optional[cv2.VideoWriter] = None
 
         self.cap: Optional[cv2.VideoCapture] = None
         self.fps: float = 30.0
@@ -183,9 +197,30 @@ class SessionState:
                 skipped += 1
             return skipped
 
+    def write_output_frame(self, frame):
+        if self.output_path is None:
+            return
+        height, width = frame.shape[:2]
+        if self.output_writer is None:
+            os.makedirs(os.path.dirname(self.output_path), exist_ok=True)
+            writer = cv2.VideoWriter(
+                self.output_path,
+                cv2.VideoWriter_fourcc(*"mp4v"),
+                self.fps,
+                (width, height),
+            )
+            if not writer.isOpened():
+                writer.release()
+                raise OSError(f"Could not create annotated output video: {self.output_path}")
+            self.output_writer = writer
+        self.output_writer.write(frame)
+
     def cleanup(self):
         self.is_stopped = True
         self.status = "finished"
+        if self.output_writer is not None:
+            self.output_writer.release()
+            self.output_writer = None
         with self.lock:
             if self.cap is not None:
                 try:

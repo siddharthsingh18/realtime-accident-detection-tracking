@@ -17,6 +17,7 @@ import { DemoGallery } from "../components/DemoGallery";
 import { SettingsSidebar } from "../components/SettingsSidebar";
 import { EventLog } from "../components/EventLog";
 import { VideoStage } from "../components/VideoStage";
+import { OfflineResultPanel } from "../components/OfflineResultPanel";
 import { Moon, Sun, Shield, Info, Sparkles } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 
@@ -332,6 +333,7 @@ export const Dashboard: React.FC = () => {
               {/* Left / Center: Video Stage (2 Cols) */}
               <div className="lg:col-span-2 space-y-4">
                 <VideoStage latestFrame={latestFrame} />
+                <OfflineResultPanel />
               </div>
 
               {/* Right: Sidebar Controls & Incident Event Log (1 Col) */}

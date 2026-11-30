@@ -1,3 +1,4 @@
+import asyncio
 import os
 import cv2
 import json
@@ -6,11 +7,12 @@ import pytest
 import numpy as np
 from fastapi.testclient import TestClient
 
-from api.main import app
+from api.main import app, enqueue_latest_preview
 from api import db
 from api.models import PipelineSettings
 from api.session_manager import session_manager, MAX_CONCURRENT_SESSIONS
 from api.processor import FrameProcessor
+from src.tracker import TrackedVehicle
 
 client = TestClient(app)
 
@@ -231,7 +233,11 @@ def test_detection_inside_ignore_polygon_produces_no_alert(monkeypatch):
     # 1. Detection inside ignore region: centroid at (150, 150) -> normalized (0.117, 0.208)
     det_inside = [{"bbox": [100.0, 100.0, 200.0, 200.0], "conf": 0.95, "class_name": "accident"}]
     monkeypatch.setattr(processor.detector, "detect_accidents", lambda f, *args, **kwargs: det_inside)
-    monkeypatch.setattr(processor.tracker, "update", lambda f, fps=30.0: [])
+    monkeypatch.setattr(
+        processor.tracker,
+        "update",
+        lambda f, fps=30.0, timestamp_s=None: [],
+    )
 
     # Process 5 consecutive frames
     for i in range(5):
@@ -254,6 +260,70 @@ def test_detection_inside_ignore_polygon_produces_no_alert(monkeypatch):
             break
 
     assert confirmed_seen is True, "Detection outside ignore polygon should confirm and produce alert"
+
+
+def test_optional_accident_cadence_proximity_gate_and_preview_resize(monkeypatch):
+    settings = PipelineSettings(
+        accident_inference_interval=2,
+        accident_min_vehicle_distance_px=100,
+        preview_max_width=640,
+        use_collision_heuristic=False,
+    )
+    processor = FrameProcessor(settings=settings, fps=10, camera_id="cam_test_speed_options")
+    frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+    nearby_vehicles = [
+        TrackedVehicle(1, [0, 0, 20, 20], 0.9, 2, "car"),
+        TrackedVehicle(2, [40, 0, 60, 20], 0.9, 2, "car"),
+    ]
+    monkeypatch.setattr(
+        processor.tracker,
+        "update",
+        lambda _frame, fps=None, timestamp_s=None: nearby_vehicles,
+    )
+    detected_frames = []
+    monkeypatch.setattr(
+        processor.detector,
+        "detect_accidents",
+        lambda _frame, frame_idx=0: detected_frames.append(frame_idx) or [],
+    )
+
+    _, skipped_telemetry, _ = processor.process(
+        frame,
+        frame_idx=1,
+        video_time_s=0.1,
+    )
+    _, analyzed_telemetry, _ = processor.process(
+        frame,
+        frame_idx=2,
+        video_time_s=0.2,
+    )
+
+    assert detected_frames == [2]
+    assert skipped_telemetry.frame_size.w == 640
+    assert skipped_telemetry.frame_size.h == 360
+    assert analyzed_telemetry.fps == 10.0
+    unencoded_jpeg, _, rendered_frame = processor.process(
+        frame,
+        frame_idx=3,
+        video_time_s=0.3,
+        encode_preview=False,
+    )
+    assert unencoded_jpeg == b""
+    assert processor.encode_preview(rendered_frame).startswith(b"\xff\xd8")
+
+
+def test_preview_queue_discards_stale_frame_and_stays_bounded():
+    queue = asyncio.Queue(maxsize=1)
+    old_frame = np.zeros((2, 2, 3), dtype=np.uint8)
+    latest_frame = np.ones((2, 2, 3), dtype=np.uint8)
+
+    assert enqueue_latest_preview(queue, ("old", old_frame)) is False
+    assert enqueue_latest_preview(queue, ("latest", latest_frame)) is True
+    assert queue.qsize() == 1
+    message, frame = queue.get_nowait()
+    queue.task_done()
+    assert message == "latest"
+    assert frame is latest_frame
 
 
 def test_cameras_crud_and_ignore_region_persistence():

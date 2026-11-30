@@ -14,6 +14,7 @@ import { WebcamPanel } from "../components/WebcamPanel";
 import { SampleLauncher } from "../components/SampleLauncher";
 import { EventLog } from "../components/EventLog";
 import { VideoStage } from "../components/VideoStage";
+import { OfflineResultPanel } from "../components/OfflineResultPanel";
 import { GlassCard } from "../components/ui/GlassCard";
 import { SectionHeader } from "../components/ui/SectionHeader";
 import { MetricTile } from "../components/ui/MetricTile";
@@ -355,6 +356,7 @@ export const AnalyzeView: React.FC = () => {
             <div className="w-full">
               <VideoStage latestFrame={latestFrame} />
             </div>
+            <OfflineResultPanel />
 
             {/* Essential Real-Time Telemetry Counters */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">

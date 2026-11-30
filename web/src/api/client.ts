@@ -177,6 +177,23 @@ export const api = {
     return handleResponse(res, SessionCreateResponseSchema);
   },
 
+  async getProcessedSessionOutput(sessionId: string): Promise<Blob> {
+    const res = await fetch(`${API_BASE}/api/sessions/${sessionId}/output`, {
+      headers: getAuthHeaders(),
+    });
+    if (!res.ok) {
+      let errorDetail = `HTTP ${res.status}: ${res.statusText}`;
+      try {
+        const errorBody = await res.json();
+        errorDetail = errorBody.detail || errorBody.message || JSON.stringify(errorBody);
+      } catch {
+        // The server may return a non-JSON error body.
+      }
+      throw new ApiError(res.status, errorDetail);
+    }
+    return res.blob();
+  },
+
   // Incidents
   async getIncidents(params?: {
     camera_id?: string;

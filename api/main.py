@@ -8,7 +8,9 @@ import logging
 import tempfile
 import secrets
 import threading
-from typing import Optional, Dict, Any
+import uuid
+from functools import partial
+from typing import Optional, Dict, Any, Tuple
 
 from fastapi import (
     FastAPI,
@@ -24,7 +26,7 @@ from fastapi import (
     Depends,
 )
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, StreamingResponse, PlainTextResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse, PlainTextResponse
 import cv2
 import numpy as np
 
@@ -70,6 +72,22 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
 )
 logger = logging.getLogger("TrafficMonitor.API")
+
+
+def enqueue_latest_preview(
+    queue: asyncio.Queue,
+    item: Tuple[str, np.ndarray],
+) -> bool:
+    dropped_stale = False
+    if queue.full():
+        try:
+            queue.get_nowait()
+            queue.task_done()
+            dropped_stale = True
+        except asyncio.QueueEmpty:
+            pass
+    queue.put_nowait(item)
+    return dropped_stale
 
 # File upload limits
 MAX_UPLOAD_SIZE_BYTES = int(os.environ.get("MAX_UPLOAD_SIZE_BYTES", 500 * 1024 * 1024))  # 500 MB
@@ -235,6 +253,8 @@ def get_default_config() -> PipelineSettings:
     cfg = load_yaml_config() if os.path.exists("config.yaml") else {}
     l_cfg = cfg.get("logic", {})
     m_cfg = cfg.get("models", {})
+    inference_cfg = cfg.get("inference", {})
+    performance_cfg = cfg.get("performance", {})
     return PipelineSettings(
         accident_conf=m_cfg.get("accident", {}).get("conf_threshold", 0.40),
         vehicle_conf=m_cfg.get("vehicle", {}).get("conf_threshold", 0.35),
@@ -245,6 +265,15 @@ def get_default_config() -> PipelineSettings:
         tentative_grace_seconds=l_cfg.get("tentative_grace_seconds", 0.07),
         use_collision_heuristic=l_cfg.get("use_collision_heuristic", True),
         device=cfg.get("device", "auto"),
+        inference_backend=inference_cfg.get("backend", "pytorch"),
+        imgsz=inference_cfg.get("imgsz", 640),
+        half_precision=inference_cfg.get("half_precision", False),
+        accident_inference_interval=inference_cfg.get("accident_inference_interval", 1),
+        accident_min_vehicle_distance_px=inference_cfg.get("accident_min_vehicle_distance_px", 0.0),
+        preview_jpeg_quality=cfg.get("preview", {}).get("jpeg_quality", 80),
+        preview_max_width=cfg.get("preview", {}).get("max_width", 0),
+        async_preview_queue=cfg.get("preview", {}).get("async_queue", False),
+        min_analyzed_fps=performance_cfg.get("min_analyzed_fps", 8.0),
     )
 
 
@@ -407,6 +436,31 @@ async def create_session(
         total_frames=session.total_frames,
         fps=session.fps,
         message=f"Session {session.session_id} initialized for camera {session.camera_id}",
+        output_url=f"/api/sessions/{session.session_id}/output" if parsed_source == "upload" else None,
+    )
+
+
+@app.get("/api/sessions/{session_id}/output")
+def get_processed_session_output(session_id: str):
+    try:
+        normalized_session_id = str(uuid.UUID(session_id))
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="Annotated output not found") from exc
+    output_path = os.path.abspath(
+        os.path.join(
+            os.path.dirname(__file__),
+            "..",
+            "data",
+            "processed",
+            f"{normalized_session_id}.mp4",
+        )
+    )
+    if not os.path.isfile(output_path):
+        raise HTTPException(status_code=404, detail="Annotated output is not available")
+    return FileResponse(
+        output_path,
+        media_type="video/mp4",
+        filename=f"{normalized_session_id}-annotated.mp4",
     )
 
 
@@ -423,6 +477,40 @@ async def websocket_stream_endpoint(websocket: WebSocket, session_id: str):
     logger.info(f"WebSocket client connected to session {session_id} on camera {session.camera_id}")
 
     stop_event = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    preview_queue_enabled = session.settings.async_preview_queue
+    preview_queue: asyncio.Queue[Optional[Tuple[str, np.ndarray]]] = asyncio.Queue(maxsize=1)
+
+    async def preview_sender():
+        while True:
+            item = await preview_queue.get()
+            try:
+                if item is None:
+                    return
+                telemetry_json, annotated_frame = item
+                jpeg_bytes = await loop.run_in_executor(
+                    None,
+                    session.processor.encode_preview,
+                    annotated_frame,
+                )
+                await asyncio.wait_for(websocket.send_text(telemetry_json), timeout=5.0)
+                await asyncio.wait_for(websocket.send_bytes(jpeg_bytes), timeout=5.0)
+            except WebSocketDisconnect:
+                logger.info(f"Preview client disconnected from session {session_id}")
+                stop_event.set()
+                return
+            except Exception as exc:
+                logger.warning(f"Preview send failed for session {session_id}: {exc}")
+                stop_event.set()
+                return
+            finally:
+                preview_queue.task_done()
+
+    preview_sender_task = (
+        asyncio.create_task(preview_sender())
+        if preview_queue_enabled
+        else None
+    )
 
     async def client_listener():
         try:
@@ -482,7 +570,6 @@ async def websocket_stream_endpoint(websocket: WebSocket, session_id: str):
                 playback_started_at += time.monotonic() - pause_started_at
                 pause_started_at = None
 
-            loop = asyncio.get_running_loop()
             ret, frame = await loop.run_in_executor(None, session.read_frame)
             if not ret or frame is None:
                 all_final_zones = session.processor.persistence_mgr.all_zones()
@@ -514,6 +601,14 @@ async def websocket_stream_endpoint(websocket: WebSocket, session_id: str):
                     events=[],
                     finished=True,
                 )
+                if preview_sender_task and not preview_sender_task.done():
+                    try:
+                        await asyncio.wait_for(preview_queue.put(None), timeout=10.0)
+                        await preview_sender_task
+                        preview_sender_task = None
+                    except asyncio.TimeoutError:
+                        logger.warning(f"Timed out flushing previews for session {session_id}")
+                        preview_sender_task.cancel()
                 await websocket.send_text(final_telemetry.model_dump_json())
                 session.status = "finished"
                 break
@@ -522,9 +617,27 @@ async def websocket_stream_endpoint(websocket: WebSocket, session_id: str):
 
             frame_step = frame_idx - previous_frame_idx if previous_frame_idx is not None else 1
             sample_fps = session.fps / max(1, frame_step)
-            jpeg_bytes, telemetry, _ = await loop.run_in_executor(
-                None, session.processor.process, frame, timestamp_ms, frame_idx, sample_fps
+            video_time_s = (
+                frame_idx / session.fps
+                if session.source in ("upload", "sample1", "sample2")
+                else timestamp_ms / 1000.0
             )
+            process_call = partial(
+                session.processor.process,
+                frame,
+                timestamp_ms,
+                frame_idx,
+                sample_fps,
+                video_time_s,
+                encode_preview=not preview_queue_enabled,
+            )
+            jpeg_bytes, telemetry, annotated_frame = await loop.run_in_executor(None, process_call)
+            if session.source == "upload":
+                await loop.run_in_executor(
+                    None,
+                    session.write_output_frame,
+                    annotated_frame,
+                )
             previous_frame_idx = frame_idx
             telemetry.dropped_frames = dropped_frames_count
             session.current_fps = telemetry.fps
@@ -534,29 +647,39 @@ async def websocket_stream_endpoint(websocket: WebSocket, session_id: str):
             for ev in telemetry.events:
                 asyncio.create_task(alert_bus.broadcast(ev.type, ev.model_dump()))
 
-            try:
-                await websocket.send_text(telemetry.model_dump_json())
-                await websocket.send_bytes(jpeg_bytes)
-            except Exception as e:
-                logger.warning(f"Failed to send frame {frame_idx} to client: {e}")
-                dropped_frames_count += 1
-                session.processor.dropped_frames = dropped_frames_count
-                session.dropped_frames = dropped_frames_count
+            if preview_queue_enabled:
+                if enqueue_latest_preview(
+                    preview_queue,
+                    (telemetry.model_dump_json(), annotated_frame),
+                ):
+                    dropped_frames_count += 1
+                    session.processor.dropped_frames = dropped_frames_count
+                    session.dropped_frames = dropped_frames_count
+            else:
+                try:
+                    await websocket.send_text(telemetry.model_dump_json())
+                    await websocket.send_bytes(jpeg_bytes)
+                except Exception as e:
+                    logger.warning(f"Failed to send frame {frame_idx} to client: {e}")
+                    dropped_frames_count += 1
+                    session.processor.dropped_frames = dropped_frames_count
+                    session.dropped_frames = dropped_frames_count
 
             frame_idx += 1
-            elapsed = time.monotonic() - playback_started_at
-            frames_behind = frames_to_skip(elapsed, session.fps, frame_idx)
-            if frames_behind:
-                skipped = await loop.run_in_executor(None, session.skip_frames, frames_behind)
-                frame_idx += skipped
-                dropped_frames_count += skipped
-                session.dropped_frames += skipped
-                session.processor.dropped_frames = dropped_frames_count
+            if session.source != "upload":
+                elapsed = time.monotonic() - playback_started_at
+                frames_behind = frames_to_skip(elapsed, session.fps, frame_idx)
+                if frames_behind:
+                    skipped = await loop.run_in_executor(None, session.skip_frames, frames_behind)
+                    frame_idx += skipped
+                    dropped_frames_count += skipped
+                    session.dropped_frames += skipped
+                    session.processor.dropped_frames = dropped_frames_count
 
-            next_frame_time = frame_idx * target_dt
-            sleep_time = next_frame_time - elapsed
-            if sleep_time > 0:
-                await asyncio.sleep(sleep_time)
+                next_frame_time = frame_idx * target_dt
+                sleep_time = next_frame_time - elapsed
+                if sleep_time > 0:
+                    await asyncio.sleep(sleep_time)
 
     except WebSocketDisconnect:
         logger.info(f"WebSocket client disconnected from session {session_id}")
@@ -565,6 +688,16 @@ async def websocket_stream_endpoint(websocket: WebSocket, session_id: str):
     finally:
         stop_event.set()
         listener_task.cancel()
+        if preview_sender_task and not preview_sender_task.done():
+            if preview_queue.full():
+                try:
+                    preview_queue.get_nowait()
+                    preview_queue.task_done()
+                except asyncio.QueueEmpty:
+                    pass
+            preview_queue.put_nowait(None)
+            preview_sender_task.cancel()
+            await asyncio.gather(preview_sender_task, return_exceptions=True)
         session_manager.remove_session(session_id)
         try:
             await websocket.close()

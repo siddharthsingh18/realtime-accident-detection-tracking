@@ -16,6 +16,7 @@ from api.models import (
 )
 from api.session_manager import session_manager
 from api.processor import FrameProcessor
+from api.session_manager import SessionState
 
 client = TestClient(app)
 
@@ -29,6 +30,55 @@ def test_prometheus_metrics_endpoint():
     assert "road_monitor_queue_depth" in response.text
     assert "road_monitor_incidents" in response.text
     assert "road_monitor_notification_failures" in response.text
+
+
+def test_default_config_keeps_half_precision_disabled():
+    response = client.get("/api/config")
+
+    assert response.status_code == 200
+    assert response.json()["imgsz"] == 640
+    assert response.json()["half_precision"] is False
+    assert response.json()["min_analyzed_fps"] == 8.0
+    assert response.json()["accident_inference_interval"] == 1
+    assert response.json()["preview_jpeg_quality"] == 80
+    assert response.json()["async_preview_queue"] is False
+
+
+def test_processed_output_route_rejects_invalid_or_missing_session_output():
+    assert client.get("/api/sessions/not-a-uuid/output").status_code == 404
+    assert (
+        client.get("/api/sessions/00000000-0000-0000-0000-000000000001/output").status_code
+        == 404
+    )
+
+
+def test_upload_session_writes_and_closes_annotated_video(monkeypatch):
+    class FakeWriter:
+        def __init__(self):
+            self.frames = []
+            self.closed = False
+
+        def isOpened(self):
+            return True
+
+        def write(self, frame):
+            self.frames.append(frame.copy())
+
+        def release(self):
+            self.closed = True
+
+    writer = FakeWriter()
+    monkeypatch.setattr("api.session_manager.cv2.VideoWriter", lambda *_args: writer)
+    state = SessionState(session_id="test-output", source="upload")
+    frame = np.zeros((24, 32, 3), dtype=np.uint8)
+
+    state.write_output_frame(frame)
+    state.write_output_frame(frame)
+    state.cleanup()
+
+    assert len(writer.frames) == 2
+    assert writer.closed is True
+    assert state.output_path.endswith("test-output.mp4")
 
 
 # 1. Telemetry Message Schema Validation Test
