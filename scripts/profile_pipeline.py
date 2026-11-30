@@ -183,6 +183,12 @@ def summarize(samples: list[dict[str, Any]]) -> dict[str, dict[str, float]]:
 async def run_profile(
     device: str,
     backend: str,
+    imgsz: int,
+    half_precision: bool,
+    accident_interval: int,
+    vehicle_distance_px: float,
+    jpeg_quality: int,
+    preview_max_width: int,
     video_path: Path,
     measured_frames: int,
     warmup_frames: int,
@@ -205,7 +211,12 @@ async def run_profile(
     settings = PipelineSettings(
         device=device,
         inference_backend=backend,
-        imgsz=640,
+        imgsz=imgsz,
+        half_precision=half_precision,
+        accident_inference_interval=accident_interval,
+        accident_min_vehicle_distance_px=vehicle_distance_px,
+        preview_jpeg_quality=jpeg_quality,
+        preview_max_width=preview_max_width,
         accident_conf=0.40,
         vehicle_conf=0.35,
     )
@@ -274,6 +285,7 @@ async def run_profile(
                         int(frame_idx / fps * 1000),
                         frame_idx,
                         fps,
+                        frame_idx / fps,
                     )
                     process_wall_ms = (time.perf_counter() - process_started) * 1000
                     recorder.add("accident_logic_ms", telemetry.inference_ms.logic)
@@ -289,6 +301,20 @@ async def run_profile(
                     recorder.add("websocket_send_ms", websocket_send_ms)
                     recorder.current["process_wall_ms"] = process_wall_ms
                     recorder.current["video_frame_idx"] = frame_idx
+                    recorder.current["output_signature"] = {
+                        "vehicle_count": telemetry.vehicles_in_frame,
+                        "preview_width": telemetry.frame_size.w,
+                        "preview_height": telemetry.frame_size.h,
+                        "zones": [
+                            {
+                                "status": zone.status,
+                                "bbox": [round(value, 2) for value in zone.bbox],
+                                "confidence": round(zone.conf, 4),
+                            }
+                            for zone in telemetry.zones
+                        ],
+                    }
+                    recorder.current["jpeg_bytes"] = len(jpeg_bytes)
 
                     if frame_idx == warmup_frames:
                         provider_lists = actual_providers(processor, backend, device)
@@ -311,6 +337,12 @@ async def run_profile(
     return {
         "device": device,
         "backend": backend,
+        "imgsz": imgsz,
+        "half_precision": half_precision,
+        "accident_inference_interval": accident_interval,
+        "accident_min_vehicle_distance_px": vehicle_distance_px,
+        "preview_jpeg_quality": jpeg_quality,
+        "preview_max_width": preview_max_width,
         "providers": provider_lists,
         "video": str(video_path.relative_to(ROOT)),
         "source_fps": fps,
@@ -319,6 +351,25 @@ async def run_profile(
         "measured_frames": completed_frames,
         "measured_elapsed_seconds": measured_elapsed,
         "effective_pipeline_fps": completed_frames / measured_elapsed if measured_elapsed else 0.0,
+        "output_summary": {
+            "frames_with_vehicles": sum(
+                sample["output_signature"]["vehicle_count"] > 0 for sample in samples
+            ),
+            "vehicle_detections": sum(
+                sample["output_signature"]["vehicle_count"] for sample in samples
+            ),
+            "frames_with_zones": sum(
+                bool(sample["output_signature"]["zones"]) for sample in samples
+            ),
+            "confirmed_zone_observations": sum(
+                zone["status"] in ("ACTIVE", "MAINTAINED")
+                for sample in samples
+                for zone in sample["output_signature"]["zones"]
+            ),
+            "mean_jpeg_bytes": statistics.fmean(
+                sample["jpeg_bytes"] for sample in samples
+            ),
+        },
         "summary_ms": summarize(samples),
         "per_frame": samples,
     }
@@ -326,7 +377,7 @@ async def run_profile(
 
 def render_markdown(report: dict[str, Any]) -> str:
     lines = [
-        "# Pipeline Throughput Baseline",
+        f"# {report.get('title', 'Pipeline Throughput Profile')}",
         "",
         f"- Generated: {report['generated_at']}",
         f"- Source: `{report['video']['path']}` ({report['video']['fps']:.2f} FPS, "
@@ -366,8 +417,23 @@ def render_markdown(report: dict[str, Any]) -> str:
                 f"{label}: {values['mean']:.2f}/{values['p50']:.2f}/{values['p95']:.2f}"
             )
         lines.append(
-            f"| {profile['device']} | {profile['backend']} | `{provider_text}` | "
+            f"| {profile['device']} | {profile['backend']} ({profile.get('imgsz', 640)}, "
+            f"half={profile.get('half_precision', False)}, accident_every="
+            f"{profile.get('accident_inference_interval', 1)}, close_pair_px="
+            f"{profile.get('accident_min_vehicle_distance_px', 0)}, jpeg="
+            f"{profile.get('preview_jpeg_quality', 80)}, preview_w="
+            f"{profile.get('preview_max_width', 0)}) | `{provider_text}` | "
             f"{profile['effective_pipeline_fps']:.2f} | {'; '.join(stages)} |"
+        )
+        output = profile["output_summary"]
+        lines.append(
+            f"- {profile['device']}/{profile['backend']} (imgsz={profile.get('imgsz', 640)}, "
+            f"half={profile.get('half_precision', False)}, accident_every="
+            f"{profile.get('accident_inference_interval', 1)}) outputs: "
+            f"{output['vehicle_detections']} tracked-vehicle observations across "
+            f"{output['frames_with_vehicles']} frames; {output['frames_with_zones']} frames "
+            f"with zones and {output['confirmed_zone_observations']} confirmed-zone observations; "
+            f"mean preview JPEG {output['mean_jpeg_bytes']:.0f} bytes."
         )
         candidate_stages = (
             "vehicle_stage_total_ms",
@@ -408,10 +474,17 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--video", type=Path, default=DEFAULT_VIDEO)
     parser.add_argument("--frames", type=int, default=300, help="Measured frames after warm-up")
     parser.add_argument("--warmup", type=int, default=10)
+    parser.add_argument("--imgsz", type=int, choices=(416, 480, 640), default=640)
+    parser.add_argument("--half-precision", action="store_true")
+    parser.add_argument("--accident-interval", type=int, default=1)
+    parser.add_argument("--vehicle-distance-px", type=float, default=0.0)
+    parser.add_argument("--jpeg-quality", type=int, default=80)
+    parser.add_argument("--preview-max-width", type=int, default=0)
     parser.add_argument("--devices", nargs="+", choices=("cpu", "mps"), default=("cpu", "mps"))
     parser.add_argument("--backends", nargs="+", choices=("pytorch", "onnx"), default=("pytorch", "onnx"))
     parser.add_argument("--json", type=Path, default=DEFAULT_JSON)
     parser.add_argument("--markdown", type=Path, default=DEFAULT_MARKDOWN)
+    parser.add_argument("--title", default="Pipeline Throughput Profile")
     parser.add_argument("--skip-onnx-export", action="store_true")
     return parser.parse_args()
 
@@ -465,12 +538,28 @@ async def main() -> None:
                 profile = await run_profile(
                     device=device,
                     backend=backend,
+                    imgsz=args.imgsz,
+                    half_precision=args.half_precision,
+                    accident_interval=args.accident_interval,
+                    vehicle_distance_px=args.vehicle_distance_px,
+                    jpeg_quality=args.jpeg_quality,
+                    preview_max_width=args.preview_max_width,
                     video_path=video_path,
                     measured_frames=args.frames,
                     warmup_frames=args.warmup,
                 )
             except Exception as exc:
-                profile = {"device": device, "backend": backend, "error": f"{type(exc).__name__}: {exc}"}
+                profile = {
+                    "device": device,
+                    "backend": backend,
+                    "imgsz": args.imgsz,
+                    "half_precision": args.half_precision,
+                    "accident_inference_interval": args.accident_interval,
+                    "accident_min_vehicle_distance_px": args.vehicle_distance_px,
+                    "preview_jpeg_quality": args.jpeg_quality,
+                    "preview_max_width": args.preview_max_width,
+                    "error": f"{type(exc).__name__}: {exc}",
+                }
             profiles.append(profile)
             print(
                 f"Completed {backend}/{device}: "
@@ -482,6 +571,7 @@ async def main() -> None:
 
     report = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
+        "title": args.title,
         "environment": {
             "platform": platform.platform(),
             "torch": torch.__version__,

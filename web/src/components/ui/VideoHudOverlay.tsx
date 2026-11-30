@@ -17,7 +17,9 @@ export const VideoHudOverlay: React.FC<VideoHudOverlayProps> = ({
   activeTracks,
 }) => {
   const effectsQuality = useSessionStore((state) => state.effectsQuality);
+  const minAnalyzedFps = useSessionStore((state) => state.settings.min_analyzed_fps);
   const allowEffects = effectsQuality !== "off";
+  const isLowFps = fps !== undefined && fps < minAnalyzedFps;
 
   const effectiveAlert = isAlert || hasAccident;
   const borderColor = effectiveAlert
@@ -43,15 +45,20 @@ export const VideoHudOverlay: React.FC<VideoHudOverlayProps> = ({
       {/* Top Header Bar HUD Data */}
       <div className="absolute top-2.5 left-8 right-8 flex items-center justify-between text-[10px] font-mono font-bold tracking-widest text-slate-300/80">
         <div className="flex items-center gap-2">
-          <span className={`w-1.5 h-1.5 rounded-full ${effectiveAlert ? "bg-rose-500 animate-ping" : "bg-emerald-400"}`} />
-          <span className={effectiveAlert ? "text-rose-400" : "text-cyan-400"}>
+          <span className={`w-1.5 h-1.5 rounded-full ${effectiveAlert ? "bg-rose-500 animate-ping" : isLowFps ? "bg-amber-400 animate-pulse" : "bg-emerald-400"}`} />
+          <span className={effectiveAlert ? "text-rose-400" : isLowFps ? "text-amber-300" : "text-cyan-400"}>
             FEED: {cameraId.toUpperCase()}
           </span>
         </div>
         <div className="hidden sm:flex items-center gap-3">
           <span>AI PIPELINE: DUAL-YOLO11</span>
           {activeTracks !== undefined && <span>TRACKS: {activeTracks}</span>}
-          {fps !== undefined && <span>{fps.toFixed(1)} FPS</span>}
+          {fps !== undefined && (
+            <span className={isLowFps ? "text-amber-300" : undefined}>
+              {isLowFps ? "LOW ANALYSIS " : "ANALYZED "}
+              {fps.toFixed(1)} FPS
+            </span>
+          )}
         </div>
       </div>
 

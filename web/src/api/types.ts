@@ -22,6 +22,15 @@ export const PipelineSettingsSchema = z.object({
   tentative_grace_seconds: z.number().min(0.02).max(5.00).default(0.07),
   use_collision_heuristic: z.boolean().default(true),
   device: z.enum(["auto", "cpu", "mps", "cuda"]).default("auto"),
+  inference_backend: z.enum(["pytorch", "onnx"]).default("pytorch"),
+  imgsz: z.number().default(640),
+  half_precision: z.boolean().default(false),
+  accident_inference_interval: z.number().int().min(1).max(120).default(1),
+  accident_min_vehicle_distance_px: z.number().min(0).max(4096).default(0),
+  preview_jpeg_quality: z.number().int().min(1).max(100).default(80),
+  preview_max_width: z.number().int().min(0).max(4096).default(0),
+  async_preview_queue: z.boolean().default(false),
+  min_analyzed_fps: z.number().min(0.1).max(120).default(8),
   save_output: z.boolean().default(false),
   static_filter: StaticFilterSettingsSchema.optional(),
 });
@@ -288,6 +297,7 @@ export const SessionCreateResponseSchema = z.object({
   total_frames: z.number().nullable().optional(),
   fps: z.number(),
   message: z.string(),
+  output_url: z.string().nullable().optional(),
 });
 
 export type SessionCreateResponse = z.infer<typeof SessionCreateResponseSchema>;

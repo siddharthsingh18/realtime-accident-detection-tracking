@@ -22,7 +22,18 @@ presets:
 # Inference Runtime Backend: "pytorch" (default) or "onnx"
 inference:
   backend: "pytorch"
-  imgsz: 640                              # Inference image size: 640 (default), 960, or 1280
+  imgsz: 640                              # Inference image size: 640 (default), 480, or 416
+  half_precision: false                  # MPS/PyTorch only; disabled by default until accuracy is verified
+  accident_inference_interval: 1         # Run the accident model every N frames; 1 preserves current behavior
+  accident_min_vehicle_distance_px: 0.0  # 0 disables proximity gating; otherwise pixel distance between a vehicle pair
+
+preview:
+  jpeg_quality: 80
+  max_width: 0                           # 0 preserves source resolution; positive values downscale preview only
+  async_queue: false                     # Off by default; when enabled, stale preview frames are dropped from a bounded queue
+
+performance:
+  min_analyzed_fps: 8.0                  # Warn operators when live analysis falls below this effective rate
   sahi:
     enabled: false                        # Enable Sliced Aided Hyper Inference (default false)
     slice_size: 640                       # Square slice dimension in pixels

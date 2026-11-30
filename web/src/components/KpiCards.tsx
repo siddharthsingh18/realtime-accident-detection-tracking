@@ -7,10 +7,11 @@ import { GlassCard } from "./ui/GlassCard";
 import { RadarStatusRing } from "./ui/RadarStatusRing";
 
 export const KpiCards: React.FC = () => {
-  const { telemetry, fpsHistory } = useSessionStore(
+  const { telemetry, fpsHistory, minAnalyzedFps } = useSessionStore(
     useShallow((s) => ({
       telemetry: s.telemetry,
       fpsHistory: s.fpsHistory,
+      minAnalyzedFps: s.settings.min_analyzed_fps,
     }))
   );
 
@@ -100,7 +101,7 @@ export const KpiCards: React.FC = () => {
       {/* 3. Inference FPS */}
       <GlassCard variant="warning" className="p-4">
         <div className="flex items-center justify-between text-slate-400 text-xs font-display font-bold uppercase tracking-wider mb-1">
-          <span>Inference FPS</span>
+          <span>Analyzed FPS</span>
           <Cpu className="w-4 h-4 text-amber-400" />
         </div>
         <div className="flex items-baseline justify-between gap-2">
@@ -114,8 +115,12 @@ export const KpiCards: React.FC = () => {
             <FpsSparkline data={fpsHistory} width={80} height={20} color="#00f0ff" />
           </div>
         </div>
-        <div className="mt-2 text-[11px] text-slate-400 truncate">
-          {telemetry?.fps ? `Raw: ${telemetry.fps.toFixed(1)} fps (10f avg)` : "Awaiting stream"}
+        <div className={`mt-2 text-[11px] truncate ${telemetry?.fps !== undefined && telemetry.fps < minAnalyzedFps ? "text-amber-300" : "text-slate-400"}`}>
+          {telemetry?.fps !== undefined
+            ? telemetry.fps < minAnalyzedFps
+              ? `Warning: below ${minAnalyzedFps.toFixed(1)} analyzed FPS minimum`
+              : `Effective source analysis rate (${smoothedFps ?? telemetry.fps.toFixed(1)} fps)`
+            : "Awaiting stream"}
         </div>
       </GlassCard>
 

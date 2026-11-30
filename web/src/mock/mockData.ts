@@ -10,6 +10,15 @@ export const DEFAULT_SETTINGS: PipelineSettings = {
   tentative_grace_seconds: 0.07,
   use_collision_heuristic: true,
   device: "auto",
+  inference_backend: "pytorch",
+  imgsz: 640,
+  half_precision: false,
+  accident_inference_interval: 1,
+  accident_min_vehicle_distance_px: 0,
+  preview_jpeg_quality: 80,
+  preview_max_width: 0,
+  async_preview_queue: false,
+  min_analyzed_fps: 8,
   save_output: false,
 };
 

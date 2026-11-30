@@ -31,6 +31,7 @@ class DualDetector:
         device: Optional[str] = None,
         backend: str = "pytorch",
         imgsz: int = 640,
+        half_precision: bool = False,
         sahi_enabled: bool = False,
         sahi_slice_size: int = 640,
         sahi_overlap_ratio: float = 0.20,
@@ -40,6 +41,9 @@ class DualDetector:
         self.device = self._resolve_device(device)
         self.backend = (backend or "pytorch").lower()
         self.imgsz = imgsz
+        self.half_precision = half_precision
+        if self.half_precision and (self.backend != "pytorch" or self.device != "mps"):
+            raise ValueError("Half precision is supported only with the PyTorch backend on MPS.")
         self.sahi_enabled = sahi_enabled
         self.sahi_slice_size = sahi_slice_size
         self.sahi_overlap_ratio = sahi_overlap_ratio
@@ -163,6 +167,7 @@ class DualDetector:
             return self._detect_accidents_sahi(frame)
 
         # Standard whole-frame inference path
+        precision_options = {"quantize": 16} if self.half_precision else {}
         results = self.accident_model.predict(
             source=frame,
             conf=self.accident_conf,
@@ -170,6 +175,7 @@ class DualDetector:
             imgsz=self.imgsz,
             device=self.device,
             verbose=False,
+            **precision_options,
         )
         return self._parse_accident_boxes(results)
 
@@ -177,6 +183,7 @@ class DualDetector:
         H, W = frame.shape[:2]
         slice_sz = min(self.sahi_slice_size, min(H, W))
         step = max(64, int(slice_sz * (1.0 - self.sahi_overlap_ratio)))
+        precision_options = {"quantize": 16} if self.half_precision else {}
 
         candidate_dets: List[Dict[str, Any]] = []
 
@@ -188,6 +195,7 @@ class DualDetector:
             imgsz=self.imgsz,
             device=self.device,
             verbose=False,
+            **precision_options,
         )
         candidate_dets.extend(self._parse_accident_boxes(full_res))
 
@@ -209,6 +217,7 @@ class DualDetector:
                     imgsz=slice_sz,
                     device=self.device,
                     verbose=False,
+                    **precision_options,
                 )
                 slice_dets = self._parse_accident_boxes(res, x_offset=float(x_start), y_offset=float(y_start))
                 candidate_dets.extend(slice_dets)

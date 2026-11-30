@@ -118,6 +118,7 @@ def evaluate_single_clip(
                 frame_idx=frame_idx,
                 timestamp_ms=int(frame_idx / fps * 1000),
                 current_fps=fps,
+                video_time_s=frame_idx / fps,
             )
 
             # Check peak confidence observed across zones or raw detections
