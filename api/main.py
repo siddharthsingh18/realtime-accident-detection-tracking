@@ -350,6 +350,12 @@ async def create_session(
 
     elif parsed_source == "webcam":
         pass
+    elif parsed_source == "rtsp":
+        cam = db.get_camera(parsed_camera_id)
+        rtsp_source = cam.get("source") if cam else None
+        if not isinstance(rtsp_source, str) or not rtsp_source.lower().startswith(("rtsp://", "rtsps://")):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Configured camera source is not an RTSP URL")
+        source_path = rtsp_source
     else:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Unknown source mode: '{parsed_source}'")
 

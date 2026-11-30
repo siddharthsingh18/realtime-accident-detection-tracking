@@ -144,7 +144,7 @@ export const api = {
 
   // Sessions
   async createSession(
-    source: "upload" | "sample1" | "sample2" | "webcam",
+    source: "upload" | "sample1" | "sample2" | "webcam" | "rtsp",
     settings?: Partial<PipelineSettings>,
     file?: File,
     cameraId: string = "cam_01"

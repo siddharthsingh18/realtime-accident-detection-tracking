@@ -41,6 +41,7 @@ export const LiveWall: React.FC = () => {
     isMock,
     devToolsEnabled,
     setDevToolsEnabled,
+    setCameraStatus,
   } = useSessionStore(
     useShallow((s) => ({
       wallLayout: s.wallLayout,
@@ -52,6 +53,7 @@ export const LiveWall: React.FC = () => {
       isMock: s.isMock,
       devToolsEnabled: s.devToolsEnabled,
       setDevToolsEnabled: s.setDevToolsEnabled,
+      setCameraStatus: s.setCameraStatus,
     }))
   );
 
@@ -77,6 +79,32 @@ export const LiveWall: React.FC = () => {
       })
       .catch((e) => console.warn("Failed to load cameras for Live Wall:", e));
   }, [setTileCameras]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const refreshHealth = async () => {
+      try {
+        const system = await api.getSystemStatus();
+        if (cancelled) return;
+        system.sessions.forEach((session) => {
+          const health = session.health_state as
+            | "connected"
+            | "reconnecting"
+            | "offline"
+            | "running";
+          setCameraStatus(session.camera_id, health);
+        });
+      } catch {
+        // Leave the last known camera state in place if status polling fails.
+      }
+    };
+    refreshHealth();
+    const interval = window.setInterval(refreshHealth, 3000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
+  }, [setCameraStatus]);
 
   // Keyboard navigation for Live Wall
   useEffect(() => {
@@ -300,6 +328,7 @@ export const LiveWall: React.FC = () => {
                     <CameraTile
                       cameraId={camId}
                       name={name}
+                      source={cam?.source || "sample1"}
                       isSelected={isSelected}
                       isConfirmedAlert={isConfirmedAlert}
                       isMaintained={isMaintained}
@@ -332,6 +361,7 @@ export const LiveWall: React.FC = () => {
 interface TileProps {
   cameraId: string;
   name: string;
+  source: string;
   isSelected: boolean;
   isConfirmedAlert: boolean;
   isMaintained: boolean;
@@ -347,6 +377,7 @@ interface TileProps {
 const CameraTile: React.FC<TileProps> = ({
   cameraId,
   name,
+  source,
   isSelected,
   isConfirmedAlert,
   isMaintained,
@@ -362,6 +393,7 @@ const CameraTile: React.FC<TileProps> = ({
   const [latestFrame, setLatestFrame] = useState<Blob | null>(null);
   const setCameraTelemetry = useSessionStore((s) => s.setCameraTelemetry);
   const setCameraStatus = useSessionStore((s) => s.setCameraStatus);
+  const cameraStatus = useSessionStore((s) => s.cameraStatus[cameraId] || "idle");
   const recentIncidentCameraId = useSessionStore((s) => s.recentIncidentCameraId);
   const isRecentIncident = recentIncidentCameraId === cameraId;
 
@@ -389,8 +421,14 @@ const CameraTile: React.FC<TileProps> = ({
         step++;
       }, 500);
     } else {
+      const sessionSource =
+        source === "sample1" || source === "sample2" || source === "webcam"
+          ? source
+          : source.toLowerCase().startsWith("rtsp")
+          ? "rtsp"
+          : "sample1";
       api
-        .createSession("sample1", undefined, undefined, cameraId)
+        .createSession(sessionSource, undefined, undefined, cameraId)
         .then((res) => {
           ws = new StreamWebSocket(res.session_id, {
             onTelemetry: (msg) => {
@@ -409,7 +447,7 @@ const CameraTile: React.FC<TileProps> = ({
       if (ws) ws.close();
       if (mockInterval) clearInterval(mockInterval);
     };
-  }, [cameraId, name, isMock, isPaused, setCameraTelemetry, setCameraStatus]);
+  }, [cameraId, name, source, isMock, isPaused, setCameraTelemetry, setCameraStatus]);
 
   // Draw bitmap on canvas
   useEffect(() => {
@@ -476,6 +514,19 @@ const CameraTile: React.FC<TileProps> = ({
             {name}
           </span>
           <span className="text-[10px] font-mono text-slate-500 uppercase">{cameraId}</span>
+          <span
+            className={`text-[9px] font-mono uppercase px-1.5 py-0.5 rounded border ${
+              cameraStatus === "connected" || cameraStatus === "running"
+                ? "text-emerald-300 border-emerald-700 bg-emerald-950/40"
+                : cameraStatus === "reconnecting"
+                ? "text-amber-300 border-amber-700 bg-amber-950/40"
+                : cameraStatus === "offline"
+                ? "text-rose-300 border-rose-700 bg-rose-950/40"
+                : "text-slate-400 border-slate-700 bg-slate-900/40"
+            }`}
+          >
+            {cameraStatus}
+          </span>
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">

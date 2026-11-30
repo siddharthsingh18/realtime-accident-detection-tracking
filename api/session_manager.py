@@ -3,6 +3,8 @@ os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = "threads;1"
 import uuid
 import logging
 import threading
+import random
+import time
 from typing import Dict, Optional, List
 import cv2
 from fastapi import HTTPException
@@ -45,6 +47,8 @@ class SessionState:
         self.is_stopped: bool = False
         self.queue_depth: int = 0
         self.dropped_frames: int = 0
+        self.health_state: str = "connecting"
+        self.reconnect_attempt: int = 0
         self.lock = threading.Lock()
 
         # Load camera ignore region if configured
@@ -53,14 +57,25 @@ class SessionState:
         if cam_data and cam_data.get("ignore_region"):
             ignore_region = cam_data["ignore_region"]
 
-        if self.source in ("sample1", "sample2", "upload") and self.source_path:
+        if self.source in ("sample1", "sample2", "upload", "rtsp") and self.source_path:
             self._init_capture(ignore_region)
 
     def _init_capture(self, ignore_region: Optional[List[List[float]]] = None):
-        if not self.source_path or not os.path.exists(self.source_path):
+        if not self.source_path:
+            raise FileNotFoundError("Video source path is empty")
+        if self.source != "rtsp" and not os.path.exists(self.source_path):
             raise FileNotFoundError(f"Video file not found at: {self.source_path}")
 
-        self.cap = cv2.VideoCapture(self.source_path)
+        if self.source == "rtsp":
+            self.cap = cv2.VideoCapture(self.source_path, cv2.CAP_FFMPEG)
+            open_timeout_ms = int(os.environ.get("RTSP_OPEN_TIMEOUT_MS", "10000"))
+            read_timeout_ms = int(os.environ.get("RTSP_READ_TIMEOUT_MS", "10000"))
+            if hasattr(cv2, "CAP_PROP_OPEN_TIMEOUT_MSEC"):
+                self.cap.set(cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, open_timeout_ms)
+            if hasattr(cv2, "CAP_PROP_READ_TIMEOUT_MSEC"):
+                self.cap.set(cv2.CAP_PROP_READ_TIMEOUT_MSEC, read_timeout_ms)
+        else:
+            self.cap = cv2.VideoCapture(self.source_path)
         if not self.cap.isOpened():
             raise RuntimeError(f"Could not open video file: {self.source_path}")
 
@@ -77,6 +92,43 @@ class SessionState:
             session_id=self.session_id,
             ignore_region=ignore_region,
         )
+        if self.source == "rtsp":
+            self.health_state = "connected"
+            self.status = "running"
+            self.reconnect_attempt = 0
+
+    def next_reconnect_delay(self) -> float:
+        base = min(30.0, 0.5 * (2 ** min(self.reconnect_attempt, 6)))
+        jitter = random.uniform(0.0, 0.25 * base)
+        return base + jitter
+
+    def reconnect_rtsp(self) -> bool:
+        if self.source != "rtsp" or not self.source_path:
+            return False
+        self.reconnect_attempt += 1
+        self.health_state = "reconnecting" if self.reconnect_attempt < 5 else "offline"
+        self.status = self.health_state
+        time.sleep(self.next_reconnect_delay())
+        if self.is_stopped:
+            return False
+        try:
+            if self.cap is not None:
+                self.cap.release()
+            self.cap = cv2.VideoCapture(self.source_path, cv2.CAP_FFMPEG)
+            if hasattr(cv2, "CAP_PROP_OPEN_TIMEOUT_MSEC"):
+                self.cap.set(cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, int(os.environ.get("RTSP_OPEN_TIMEOUT_MS", "10000")))
+            if hasattr(cv2, "CAP_PROP_READ_TIMEOUT_MSEC"):
+                self.cap.set(cv2.CAP_PROP_READ_TIMEOUT_MSEC, int(os.environ.get("RTSP_READ_TIMEOUT_MS", "10000")))
+            if self.cap.isOpened():
+                self.health_state = "connected"
+                self.status = "running"
+                self.reconnect_attempt = 0
+                return True
+        except Exception as e:
+            logger.warning("RTSP reconnect failed for session %s: %s", self.session_id, e)
+        self.health_state = "offline"
+        self.status = "offline"
+        return False
 
     def init_webcam_processor(self, estimated_fps: float = 15.0):
         self.fps = estimated_fps
@@ -97,9 +149,17 @@ class SessionState:
     def read_frame(self):
         with self.lock:
             if self.is_stopped or self.cap is None or not self.cap.isOpened():
+                if self.source == "rtsp" and not self.is_stopped:
+                    self.reconnect_rtsp()
                 return False, None
             try:
-                return self.cap.read()
+                ret, frame = self.cap.read()
+                if not ret and self.source == "rtsp":
+                    self.health_state = "reconnecting"
+                    self.status = "reconnecting"
+                    if self.reconnect_rtsp():
+                        ret, frame = self.cap.read()
+                return ret, frame
             except Exception as e:
                 logger.warning(f"Error reading frame for session {self.session_id}: {e}")
                 return False, None
@@ -184,6 +244,7 @@ class SessionManager:
                 camera_id=s.camera_id,
                 source=s.source,
                 status=s.status,
+                health_state=s.health_state,
                 fps=round(s.current_fps, 1),
                 dropped_frames=s.dropped_frames,
                 queue_depth=s.queue_depth,

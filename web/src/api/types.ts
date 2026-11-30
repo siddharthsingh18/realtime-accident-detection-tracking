@@ -181,6 +181,7 @@ export const SessionSystemInfoSchema = z.object({
   camera_id: z.string(),
   source: z.string(),
   status: z.string(),
+  health_state: z.string().default("connecting"),
   fps: z.number(),
   dropped_frames: z.number(),
   queue_depth: z.number(),

@@ -73,7 +73,7 @@ class SettingsValidateResponse(BaseModel):
 
 
 class SessionCreateRequest(BaseModel):
-    source: Literal["upload", "sample1", "sample2", "webcam"]
+    source: Literal["upload", "sample1", "sample2", "webcam", "rtsp"]
     camera_id: Optional[str] = "cam_01"
     settings: Optional[PipelineSettings] = None
 
@@ -246,6 +246,7 @@ class SessionSystemInfo(BaseModel):
     camera_id: str
     source: str
     status: str
+    health_state: str = "connecting"
     fps: float
     dropped_frames: int
     queue_depth: int
