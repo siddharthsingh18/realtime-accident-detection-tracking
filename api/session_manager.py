@@ -19,6 +19,12 @@ logger = logging.getLogger("TrafficMonitor.API.Sessions")
 MAX_CONCURRENT_SESSIONS = 4
 
 
+def frames_to_skip(elapsed_seconds: float, source_fps: float, next_frame_idx: int) -> int:
+    """Return how many source frames to discard to keep playback on wall-clock time."""
+    target_frame_idx = max(0, int(elapsed_seconds * source_fps))
+    return max(0, target_frame_idx - next_frame_idx)
+
+
 class SessionState:
     def __init__(
         self,
@@ -164,6 +170,18 @@ class SessionState:
             except Exception as e:
                 logger.warning(f"Error reading frame for session {self.session_id}: {e}")
                 return False, None
+
+    def skip_frames(self, count: int) -> int:
+        """Advance the capture without running inference on overdue frames."""
+        with self.lock:
+            if self.is_stopped or self.cap is None or not self.cap.isOpened():
+                return 0
+            skipped = 0
+            for _ in range(max(0, count)):
+                if not self.cap.grab():
+                    break
+                skipped += 1
+            return skipped
 
     def cleanup(self):
         self.is_stopped = True

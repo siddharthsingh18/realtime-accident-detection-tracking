@@ -101,7 +101,11 @@ class DualDetector:
                 logger.warning("CUDA requested but not available. Falling back to CPU.")
                 return "cpu"
             return requested_device
-        return "cuda" if torch.cuda.is_available() else "cpu"
+        if torch.cuda.is_available():
+            return "cuda"
+        if getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():
+            return "mps"
+        return "cpu"
 
     def _resolve_weights(self, path: str, fallback: str, description: str) -> str:
         """Resolves weights path, checking direct path, models/ subdirectory, or fallback."""

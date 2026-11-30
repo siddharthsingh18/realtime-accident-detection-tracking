@@ -55,7 +55,7 @@ from api.models import (
     WebSocketTicketResponse,
 )
 from api.processor import FrameProcessor, get_detector_status, get_loaded_detector, get_shared_detector
-from api.session_manager import session_manager
+from api.session_manager import frames_to_skip, session_manager
 from api.routes_demos import router as demos_router
 from api.routes_incidents import router as incidents_router
 from api.routes_cameras import router as cameras_router
@@ -466,13 +466,21 @@ async def websocket_stream_endpoint(websocket: WebSocket, session_id: str):
 
     frame_idx = 0
     target_dt = 1.0 / session.fps
+    playback_started_at = time.monotonic()
+    pause_started_at = None
+    previous_frame_idx = None
     dropped_frames_count = 0
 
     try:
         while not stop_event.is_set() and not session.is_stopped:
             if session.is_paused:
+                if pause_started_at is None:
+                    pause_started_at = time.monotonic()
                 await asyncio.sleep(0.05)
                 continue
+            if pause_started_at is not None:
+                playback_started_at += time.monotonic() - pause_started_at
+                pause_started_at = None
 
             loop = asyncio.get_running_loop()
             ret, frame = await loop.run_in_executor(None, session.read_frame)
@@ -510,12 +518,14 @@ async def websocket_stream_endpoint(websocket: WebSocket, session_id: str):
                 session.status = "finished"
                 break
 
-            t_start = time.time()
             timestamp_ms = int(time.time() * 1000)
 
+            frame_step = frame_idx - previous_frame_idx if previous_frame_idx is not None else 1
+            sample_fps = session.fps / max(1, frame_step)
             jpeg_bytes, telemetry, _ = await loop.run_in_executor(
-                None, session.processor.process, frame, timestamp_ms, frame_idx, session.fps
+                None, session.processor.process, frame, timestamp_ms, frame_idx, sample_fps
             )
+            previous_frame_idx = frame_idx
             telemetry.dropped_frames = dropped_frames_count
             session.current_fps = telemetry.fps
             session.last_inference_ms = telemetry.inference_ms.total
@@ -534,9 +544,19 @@ async def websocket_stream_endpoint(websocket: WebSocket, session_id: str):
                 session.dropped_frames = dropped_frames_count
 
             frame_idx += 1
-            elapsed = time.time() - t_start
-            sleep_time = max(0.001, target_dt - elapsed)
-            await asyncio.sleep(sleep_time)
+            elapsed = time.monotonic() - playback_started_at
+            frames_behind = frames_to_skip(elapsed, session.fps, frame_idx)
+            if frames_behind:
+                skipped = await loop.run_in_executor(None, session.skip_frames, frames_behind)
+                frame_idx += skipped
+                dropped_frames_count += skipped
+                session.dropped_frames += skipped
+                session.processor.dropped_frames = dropped_frames_count
+
+            next_frame_time = frame_idx * target_dt
+            sleep_time = next_frame_time - elapsed
+            if sleep_time > 0:
+                await asyncio.sleep(sleep_time)
 
     except WebSocketDisconnect:
         logger.info(f"WebSocket client disconnected from session {session_id}")
