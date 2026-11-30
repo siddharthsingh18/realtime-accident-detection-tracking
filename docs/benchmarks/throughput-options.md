@@ -21,7 +21,7 @@ The first current 640 profile shows the CPU accident stage as the main bottlenec
 
 A bounded latest-frame preview queue is now available behind `preview.async_queue` / `async_preview_queue` and remains disabled by default. It moves preview JPEG encoding and WebSocket sending off the inference path and discards a stale queued preview when the consumer falls behind. This queue was not included in the profiles above and has no measured throughput result yet.
 
-## Input size
+## Earlier input-size profiles
 
 | Input size | CPU FPS | CPU change vs 640 | MPS FPS | MPS change vs 640 |
 |---:|---:|---:|---:|---:|
@@ -29,15 +29,15 @@ A bounded latest-frame preview queue is now available behind `preview.async_queu
 | 480 | 21.63 | +56.3% | 26.40 | -0.1% |
 | 416 | 23.56 | +70.2% | 29.02 | +9.8% |
 
-These reductions affect both the vehicle and accident models. The available labeled evaluation clips are missing, so detection cost and recall for the smaller inputs are unknown. Keep 640 as the shipped default.
+These are from a separate, earlier run: its 640 baseline was 13.84 FPS CPU / 26.42 FPS MPS, unlike the current 9.69 / 21.60 FPS profile above. The percentages are only within that earlier run and must not be compared to the current option sequence. These reductions affect both the vehicle and accident models. The available labeled evaluation clips are missing, so detection cost and recall for the smaller inputs are unknown. Keep 640 as the shipped default.
 
-## MPS half precision
+## Earlier MPS half-precision profile
 
-Using Ultralytics `quantize=16` at 640 measured 25.31 FPS in full precision and 33.69 FPS in half precision on the same MPS machine and sample (+33.1%). Per-frame vehicle counts matched for all 300 frames. Zone presence differed on 1 frame, zone status counts differed on 20 frames, and exact zone signatures differed on 151 frames; confirmed-zone presence happened on the same frames in this unlabeled sample. These differences are not evidence of equivalent accuracy. Half precision remains disabled by default and is only accepted for PyTorch on MPS.
+In a separate earlier run, Ultralytics `quantize=16` at 640 measured 25.31 FPS in full precision and 33.69 FPS in half precision on the same MPS machine and sample (+33.1%). Per-frame vehicle counts matched for all 300 frames. Zone presence differed on 1 frame, zone status counts differed on 20 frames, and exact zone signatures differed on 151 frames; confirmed-zone presence happened on the same frames in this unlabeled sample. These differences are not evidence of equivalent accuracy. Half precision remains disabled by default and is only accepted for PyTorch on MPS.
 
-## Runtime comparison
+## Earlier runtime comparison
 
-The original 640 baseline measured PyTorch at 13.84 FPS on CPU and 26.42 FPS on MPS. ONNX Runtime measured 10.80 FPS on CPU and 26.17 FPS on MPS using the CoreML provider. CoreML worked but did not outperform PyTorch MPS in this run.
+The earlier 640 baseline measured PyTorch at 13.84 FPS on CPU and 26.42 FPS on MPS. ONNX Runtime measured 10.80 FPS on CPU and 26.17 FPS on MPS using the CoreML provider. CoreML worked but did not outperform PyTorch MPS in that run.
 
 ## Evaluation limitation and decision
 
