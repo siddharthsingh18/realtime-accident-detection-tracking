@@ -482,6 +482,69 @@ python scripts/generate_sample_dossier.py
 6. **Experimental Alerting Protocol**: The OASIS CAP 1.2 XML export format is experimental and has not been certified or validated against real municipal Computer-Aided Dispatch (CAD) or 911/112 public safety answering points.
 7. **Human Verification Requirement**: Dossiers compile automated computer-vision detections and physical kinematics, but legally require human operator review before official submission.
 
+## Presentation Generation Brief
+
+Use the following prompt to create an 8–9 slide presentation introducing this project:
+
+```text
+Create an 8–9 slide presentation about the “Real-Time Accident Detection and Vehicle Tracking System,” based on this repository.
+
+Audience: software engineering students, faculty, and technical evaluators.
+Goal: explain the problem, system design, detection workflow, operator interface, evaluation limits, and future work.
+Tone: clear, technically credible, and presentation-ready. Avoid unsupported claims about accuracy or real-world deployment.
+
+Design direction:
+- Use a modern traffic operations center aesthetic: dark navy backgrounds, charcoal panels, white text, and restrained cyan, amber, and red accents.
+- Use a consistent 16:9 layout, strong headings, readable body text, and concise bullets.
+- Prefer diagrams, interface screenshots, and visual explanations over dense paragraphs.
+- Use icons and simple vector graphics where useful. Do not invent performance numbers, datasets, or validation results.
+- Use repository screenshots and assets where available. Label mockups or illustrative diagrams clearly.
+- Keep each slide focused on one main idea, with roughly 3–5 concise bullets.
+
+Create these 9 slides:
+
+1. Title — Real-Time Accident Detection and Vehicle Tracking
+   Subtitle: An operator-focused traffic incident monitoring system.
+   Include placeholders for presenter name, course/team, and date. Use a traffic camera or command-center visual.
+
+2. The Problem
+   Explain the challenge of monitoring many traffic video feeds, identifying collisions quickly, and distinguishing incidents from normal traffic behavior.
+   Show multiple camera feeds leading to an operator, with a possible incident alert highlighted. Do not claim the system eliminates human review.
+
+3. Project Objectives and Scope
+   Summarize the goals: detect possible accidents, track vehicles across frames, confirm incidents over multiple frames, surface alerts, and support operator review.
+   Clarify that this is a prototype and broader validation is required before operational claims.
+
+4. System Architecture
+   Diagram this flow: video input → frame acquisition → vehicle detection and accident detection → vehicle tracking → collision/kinematic logic → multi-frame confirmation → API and WebSocket → operator console.
+   Identify relevant technologies where appropriate: YOLO/Ultralytics, BoT-SORT, OpenCV, FastAPI, React, and TypeScript. Visually distinguish processing from the interface.
+
+5. Detection and Tracking Workflow
+   Explain how frames are analyzed, vehicles receive persistent track IDs, candidate accident detections are matched with tracked vehicles, and a state machine confirms or removes incident candidates over time.
+   Use a step-by-step diagram. Explain that temporal confirmation can filter transient detections but does not guarantee correctness.
+
+6. Collision Reasoning and Alerting
+   Describe optional ground-plane calibration and kinematic features such as speed, deceleration, relative speed, and time-to-collision.
+   Explain that configured gates can boost or require supporting collision evidence, and that thresholds depend on camera calibration and validation.
+   Show a conceptual vehicle trajectory diagram. Label any example values as illustrative, not measured project results.
+
+7. Operator Console and Review
+   Present the live camera wall, single-camera focus view, incident review queue, incident details, analytics, and camera/ignore-region configuration.
+   Use actual repository screenshots if available; otherwise create clearly labeled illustrative mockups. Emphasize that operators review incidents and record verdicts.
+
+8. Evaluation, Limitations, and Responsible Use
+   State only evaluation facts documented in the repository. The checked-in evaluation report is described as a smoke test using two clips; source MP4 files are not included in this checkout.
+   Explain that this does not establish production accuracy or reliability. Describe the need for representative, independent validation across lighting, weather, camera angles, and traffic conditions. Include false alarms per camera-hour and detection delay as useful measures.
+   Mention human review and deployment security/privacy considerations such as authentication, trusted CORS origins, TLS, access control, and data retention policies.
+
+9. Conclusion and Next Steps
+   Recap the processing pipeline and operator workflow.
+   Recommend expanding independent evaluation data, measuring false alarms and detection delay, tuning thresholds per camera, validating model/runtime behavior on target hardware, and testing operational security and retention controls.
+   End with this takeaway: “Automated detection can help prioritize attention; validated performance and human review remain essential.”
+
+For an 8-slide version, combine slides 2 and 3 into “Problem and Objectives.” Keep the remaining slides and preserve the limitations and evaluation caveats.
+```
+
 ---
 
 ## License
