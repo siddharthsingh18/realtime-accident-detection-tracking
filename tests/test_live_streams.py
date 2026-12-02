@@ -902,3 +902,48 @@ def test_redact_url_and_session_error_never_leaks_tokens(monkeypatch):
         )
     assert "TOP_SECRET_TOKEN_999" not in str(exc_info.value)
     assert "cam=1" in str(exc_info.value)
+
+
+def test_import_public_cameras_cli_hard_cap_and_remove(monkeypatch):
+    from scripts.import_public_cameras import (
+        MAX_IMPORT_LIMIT,
+        import_public_cameras,
+        main as cli_main,
+        remove_public_cameras,
+    )
+
+    assert MAX_IMPORT_LIMIT == 10
+    with pytest.raises(ValueError):
+        import_public_cameras(provider="tfl", limit=11)
+    with pytest.raises(SystemExit):
+        cli_main(["import", "--provider", "tfl", "--limit", "11"])
+
+    monkeypatch.setattr(
+        "scripts.import_public_cameras.fetch_tfl_jamcams",
+        lambda limit=5, mode="video": [
+            {
+                "id": "tfl_cli_test_001",
+                "name": "CLI Test JamCam",
+                "source": "https://s3-eu-west-1.amazonaws.com/jamcams.tfl.gov.uk/00001.mp4",
+                "lat": 51.5,
+                "lng": -0.1,
+                "heading": 0.0,
+                "notes": "cli test",
+                "feed_kind": "looping_clip",
+                "attribution": "Powered by TfL Open Data",
+                "settings_profile": {"provider": "tfl_jamcams", "is_external": True},
+            }
+        ][:limit],
+    )
+    try:
+        cams = import_public_cameras(provider="tfl", limit=5)
+        assert len(cams) == 1
+        assert cams[0]["feed_kind"] == "looping_clip"
+        assert cams[0]["attribution"] == "Powered by TfL Open Data"
+        row = db.get_camera("tfl_cli_test_001")
+        assert row is not None
+        assert row["feed_kind"] == "looping_clip"
+    finally:
+        removed = remove_public_cameras(camera_ids=["tfl_cli_test_001"])
+        assert "tfl_cli_test_001" in removed
+        assert db.get_camera("tfl_cli_test_001") is None
