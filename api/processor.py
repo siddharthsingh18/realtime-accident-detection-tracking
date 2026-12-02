@@ -568,9 +568,31 @@ class FrameProcessor:
                     inc_id = f"inc_{self.camera_id}_{zid}_{timestamp_ms}_{int(time.time())}"
                     self.active_incidents_by_zone[zid] = inc_id
 
-                    # Save snapshot immediately
-                    snap_path = self.ring_buffer.capture_snapshot(inc_id, annotated_frame)
-                    clip_path = f"data/incidents/{inc_id}.mp4"
+                    from api.public_cameras import (
+                        DEMO_ALERT_PREFIX,
+                        external_alerts_policy,
+                        external_evidence_storage_allowed,
+                    )
+
+                    cam_info = db.get_camera(self.camera_id)
+                    cam_source = cam_info.get("source") if cam_info else None
+                    cam_profile = cam_info.get("settings_profile") if cam_info else None
+                    save_evidence = external_evidence_storage_allowed(
+                        camera_id=self.camera_id,
+                        source=cam_source,
+                        settings_profile=cam_profile,
+                        feed_kind=self.feed_kind,
+                    )
+                    allow_alerts, is_demo_alert = external_alerts_policy(
+                        camera_id=self.camera_id,
+                        source=cam_source,
+                        settings_profile=cam_profile,
+                        feed_kind=self.feed_kind,
+                    )
+
+                    # Save snapshot immediately (disabled by default for external feeds)
+                    snap_path = self.ring_buffer.capture_snapshot(inc_id, annotated_frame) if save_evidence else None
+                    clip_path = f"data/incidents/{inc_id}.mp4" if save_evidence else None
 
                     # Extract kinematic time series for involved tracks
                     from api.dossier import extract_track_time_series
@@ -623,58 +645,64 @@ class FrameProcessor:
                         feed_kind=self.feed_kind,
                     )
 
-                    # Schedule clip capture
-                    self.ring_buffer.schedule_clip_capture(
-                        incident_id=inc_id,
-                        confirmed_frame_idx=frame_idx,
-                        pre_roll_seconds=pre_roll_s,
-                        post_roll_seconds=post_roll_s,
-                    )
-
-                    # Trigger asynchronous multi-channel notification alert
-                    try:
-                        from api.notifications.models import AlertPayload
-                        from api.notifications.dispatcher import get_dispatcher
-
-                        involved_vs = [v for v in tracked_vehicles if v.track_id in target_zone.involved_vehicle_ids]
-                        kmh_vals = [v.speed_kmh for v in involved_vs if getattr(v, "speed_kmh", None) is not None]
-                        px_vals = [getattr(v, "speed_px_s", 0.0) for v in involved_vs if getattr(v, "speed_px_s", 0.0) > 0]
-                        max_kmh = max(kmh_vals) if kmh_vals else None
-                        max_px = max(px_vals) if px_vals else None
-
-                        cam_info = db.get_camera(self.camera_id)
-                        cam_name = cam_info.get("name", self.camera_id) if cam_info else self.camera_id
-                        sev = "CRITICAL" if len(target_zone.involved_vehicle_ids) >= 2 or (max_kmh and max_kmh > 40.0) else "HIGH"
-
-                        # Check if PDF dossier should be attached to alerts
-                        pdf_attach_path = None
-                        if dossier_cfg.get("attach_to_notifications", False):
-                            try:
-                                from api import dossier
-                                d_data = dossier.assemble_dossier_data(inc_id)
-                                pdf_attach_path = os.path.join(dossier.INCIDENTS_DIR, f"{inc_id}_dossier.pdf")
-                                dossier.generate_dossier_pdf(d_data, out_path=pdf_attach_path)
-                            except Exception as pdfe:
-                                logger.warning(f"Could not generate PDF attachment for notification: {pdfe}")
-
-                        alert_payload = AlertPayload(
+                    # Schedule clip capture only when evidence storage is allowed
+                    if save_evidence:
+                        self.ring_buffer.schedule_clip_capture(
                             incident_id=inc_id,
-                            camera_id=self.camera_id,
-                            camera_name=cam_name,
-                            timestamp_iso=now_iso,
-                            zone_id=zid,
-                            confidence=float(target_zone.conf),
-                            vehicles_involved=list(target_zone.involved_vehicle_ids),
-                            speed_kmh=max_kmh,
-                            speed_px_s=max_px,
-                            severity=sev,
-                            incident_url=f"http://localhost:5173/incidents/{inc_id}",
-                            snapshot_path=snap_path,
-                            pdf_path=pdf_attach_path,
+                            confirmed_frame_idx=frame_idx,
+                            pre_roll_seconds=pre_roll_s,
+                            post_roll_seconds=post_roll_s,
                         )
-                        get_dispatcher().dispatch_async(alert_payload)
-                    except Exception as notif_err:
-                        logger.error(f"Failed to enqueue incident notification for {inc_id}: {notif_err}")
+
+                    # Trigger asynchronous multi-channel notification alert when permitted
+                    if allow_alerts:
+                        try:
+                            from api.notifications.models import AlertPayload
+                            from api.notifications.dispatcher import get_dispatcher
+
+                            involved_vs = [v for v in tracked_vehicles if v.track_id in target_zone.involved_vehicle_ids]
+                            kmh_vals = [v.speed_kmh for v in involved_vs if getattr(v, "speed_kmh", None) is not None]
+                            px_vals = [getattr(v, "speed_px_s", 0.0) for v in involved_vs if getattr(v, "speed_px_s", 0.0) > 0]
+                            max_kmh = max(kmh_vals) if kmh_vals else None
+                            max_px = max(px_vals) if px_vals else None
+
+                            cam_name = cam_info.get("name", self.camera_id) if cam_info else self.camera_id
+                            if is_demo_alert:
+                                cam_name = f"{DEMO_ALERT_PREFIX} — {cam_name}"
+                            sev = "CRITICAL" if len(target_zone.involved_vehicle_ids) >= 2 or (max_kmh and max_kmh > 40.0) else "HIGH"
+
+                            # Check if PDF dossier should be attached to alerts (respecting disk policy)
+                            pdf_attach_path = None
+                            if save_evidence and dossier_cfg.get("attach_to_notifications", False):
+                                try:
+                                    from api import dossier
+                                    d_data = dossier.assemble_dossier_data(inc_id)
+                                    pdf_attach_path = os.path.join(dossier.INCIDENTS_DIR, f"{inc_id}_dossier.pdf")
+                                    dossier.generate_dossier_pdf(d_data, out_path=pdf_attach_path)
+                                except Exception as pdfe:
+                                    logger.warning(f"Could not generate PDF attachment for notification: {pdfe}")
+
+                            alert_payload = AlertPayload(
+                                incident_id=inc_id,
+                                camera_id=self.camera_id,
+                                camera_name=cam_name,
+                                timestamp_iso=now_iso,
+                                zone_id=zid,
+                                confidence=float(target_zone.conf),
+                                vehicles_involved=list(target_zone.involved_vehicle_ids),
+                                speed_kmh=max_kmh,
+                                speed_px_s=max_px,
+                                severity=sev,
+                                incident_url=f"http://localhost:5173/incidents/{inc_id}",
+                                snapshot_path=snap_path,
+                                pdf_path=pdf_attach_path,
+                                metadata={"external_feed": bool(is_demo_alert), "feed_label": DEMO_ALERT_PREFIX} if is_demo_alert else {},
+                            )
+                            get_dispatcher().dispatch_async(alert_payload)
+                        except Exception as notif_err:
+                            logger.error(f"Failed to enqueue incident notification for {inc_id}: {notif_err}")
+                    else:
+                        logger.info("Suppressing outbound notification alert for external feed camera '%s' (default off).", self.camera_id)
 
             elif ev.type == "cleared":
                 zid = ev.zone_id

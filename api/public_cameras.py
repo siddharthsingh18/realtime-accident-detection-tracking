@@ -84,12 +84,15 @@ def clear_public_feed_cache() -> None:
         _PROVIDER_BACKOFF.clear()
 
 
+def _env_flag(name: str, default: bool = False) -> bool:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in ("1", "true", "yes")
+
+
 def _allow_private_stream_hosts() -> bool:
-    return os.environ.get("ALLOW_PRIVATE_STREAM_HOSTS", "false").strip().lower() in (
-        "1",
-        "true",
-        "yes",
-    )
+    return _env_flag("ALLOW_PRIVATE_STREAM_HOSTS", False)
 
 
 def _is_rfc1918(ip: ipaddress._BaseAddress) -> bool:
@@ -308,6 +311,9 @@ def get_source_attribution(
     return str(attr) if isinstance(attr, str) and attr.strip() else None
 
 
+DEMO_ALERT_PREFIX = "DEMO FEED - real camera, automated detection, unverified"
+
+
 def is_external_camera(
     camera_id: str = "",
     source: Optional[str] = None,
@@ -322,6 +328,79 @@ def is_external_camera(
     if camera_id.startswith(("tfl_", "caltrans_")):
         return True
     return is_stream_source(source)
+
+
+def infer_external_provider(
+    camera_id: str = "",
+    source: Optional[str] = None,
+    settings_profile: Optional[Dict[str, Any]] = None,
+) -> Optional[str]:
+    """Identify the provider slug for an external camera, or None if not identifiable."""
+    profile = settings_profile if isinstance(settings_profile, dict) else {}
+    provider = str(profile.get("provider") or "").strip().lower()
+    if provider:
+        return provider
+    lower_src = (source or "").lower()
+    if camera_id.startswith("tfl_") or "jamcams.tfl.gov.uk" in lower_src or "api.tfl.gov.uk" in lower_src:
+        return "tfl_jamcams"
+    if camera_id.startswith("caltrans_") or "dot.ca.gov" in lower_src:
+        return "caltrans"
+    if is_external_camera(camera_id=camera_id, source=source, settings_profile=profile):
+        return "custom_external"
+    return None
+
+
+def external_alerts_policy(
+    camera_id: str = "",
+    source: Optional[str] = None,
+    settings_profile: Optional[Dict[str, Any]] = None,
+    feed_kind: Optional[str] = None,
+) -> Tuple[bool, bool]:
+    """
+    Return (allow_alerts, require_demo_label) for a camera.
+    External feeds suppress outbound notifications by default unless enabled per camera
+    or via EXTERNAL_FEED_ALLOW_ALERTS=true; whenever allowed, messages must carry
+    DEMO_ALERT_PREFIX.
+    """
+    is_ext = is_external_camera(
+        camera_id=camera_id, source=source, settings_profile=settings_profile
+    ) or feed_kind in ("looping_clip", "snapshot")
+    if not is_ext:
+        return True, False
+    profile = settings_profile if isinstance(settings_profile, dict) else {}
+    allow = profile.get("allow_alerts") is True or _env_flag("EXTERNAL_FEED_ALLOW_ALERTS", False)
+    return bool(allow), True
+
+
+def external_evidence_storage_allowed(
+    camera_id: str = "",
+    source: Optional[str] = None,
+    settings_profile: Optional[Dict[str, Any]] = None,
+    feed_kind: Optional[str] = None,
+) -> bool:
+    """
+    Return whether snapshots, clips, or dossier files may be persisted to disk.
+    Disabled by default for external/public feeds unless explicitly allowed per source.
+    """
+    is_ext = is_external_camera(
+        camera_id=camera_id, source=source, settings_profile=settings_profile
+    ) or feed_kind in ("looping_clip", "snapshot")
+    if not is_ext:
+        return True
+    profile = settings_profile if isinstance(settings_profile, dict) else {}
+    provider = infer_external_provider(camera_id=camera_id, source=source, settings_profile=profile)
+    allowed_sources = {
+        s.strip().lower()
+        for s in os.environ.get("EXTERNAL_FEED_ALLOW_EVIDENCE_SOURCES", "").split(",")
+        if s.strip()
+    }
+    if provider and provider in allowed_sources:
+        return True
+    if _env_flag("EXTERNAL_FEED_SAVE_EVIDENCE", False) and (
+        profile.get("save_evidence") is True or not allowed_sources
+    ):
+        return True
+    return False
 
 
 def parse_heading_from_view(view: Optional[str]) -> Optional[float]:

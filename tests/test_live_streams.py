@@ -769,3 +769,97 @@ def test_incident_feed_kind_and_analytics_exclusion(tmp_path):
                 conn.execute("DELETE FROM verdict_audit WHERE incident_id = ?", (iid,))
                 conn.execute("DELETE FROM incidents WHERE id = ?", (iid,))
             conn.commit()
+
+
+def test_external_feed_alerts_and_storage_disabled_by_default_and_demo_labeled_when_enabled(monkeypatch):
+    class FakeDet:
+        device = "cpu"
+        accident_conf = 0.4
+        vehicle_conf = 0.35
+        accident_inference_interval = 1
+        accident_min_vehicle_distance_px = 0.0
+
+        def detect_accidents(self, _frame, frame_idx=0):
+            return [{"bbox": [100.0, 100.0, 220.0, 220.0], "conf": 0.91}]
+
+    class FakeTrk:
+        def update(self, _frame, fps=None, timestamp_s=None):
+            return [TrackedVehicle(track_id=1, bbox=[110.0, 110.0, 190.0, 190.0], conf=0.9, class_id=2, class_name="car")]
+
+        def reset(self):
+            pass
+
+    monkeypatch.setattr("api.processor.get_shared_detector", lambda **_kw: FakeDet())
+    monkeypatch.setattr("api.processor.YOLO", lambda *_a, **_kw: object())
+    monkeypatch.setattr("api.processor.load_camera_calibration", lambda *_a, **_kw: None)
+    monkeypatch.setattr("api.processor.VehicleTracker", lambda **_kw: FakeTrk())
+    monkeypatch.delenv("EXTERNAL_FEED_ALLOW_ALERTS", raising=False)
+    monkeypatch.delenv("EXTERNAL_FEED_SAVE_EVIDENCE", raising=False)
+    monkeypatch.delenv("EXTERNAL_FEED_ALLOW_EVIDENCE_SOURCES", raising=False)
+
+    cam_state = {
+        "id": "tfl_guard_test",
+        "name": "Piccadilly Cam",
+        "source": "https://s3-eu-west-1.amazonaws.com/jamcams.tfl.gov.uk/00001.mp4",
+        "feed_kind": "looping_clip",
+        "settings_profile": {"provider": "tfl_jamcams", "is_external": True},
+    }
+    monkeypatch.setattr("api.processor.db.get_camera", lambda _cid: cam_state)
+
+    inserted = []
+    dispatched = []
+    monkeypatch.setattr("api.processor.db.insert_incident", lambda **kw: inserted.append(kw) or kw)
+
+    class FakeDispatcher:
+        def dispatch_async(self, payload):
+            dispatched.append(payload)
+
+    monkeypatch.setattr("api.notifications.dispatcher.get_dispatcher", lambda: FakeDispatcher())
+
+    frame = np.zeros((120, 160, 3), dtype=np.uint8)
+
+    def run_two_frames():
+        proc = FrameProcessor(
+            settings=PipelineSettings(confirm_seconds=0.02, use_collision_heuristic=False),
+            fps=25.0,
+            camera_id="tfl_guard_test",
+            stream_kind="looping_clip",
+        )
+        proc.persistence_mgr = AccidentPersistenceManager(
+            persistence_frames=5,
+            confirm_hits=2,
+            confirm_window=4,
+            tentative_grace=2,
+            confirm_seconds=0.02,
+            confirm_window_seconds=0.5,
+        )
+        snap_calls = []
+        clip_calls = []
+        monkeypatch.setattr(proc.ring_buffer, "capture_snapshot", lambda *a, **k: snap_calls.append(a) or "x.jpg")
+        monkeypatch.setattr(proc.ring_buffer, "schedule_clip_capture", lambda **k: clip_calls.append(k))
+        proc.process(frame, timestamp_ms=1000, frame_idx=0, encode_preview=False)
+        proc.process(frame, timestamp_ms=1050, frame_idx=1, encode_preview=False)
+        return snap_calls, clip_calls
+
+    # 1. Default off: no disk evidence, no alert dispatched
+    snaps, clips = run_two_frames()
+    assert snaps == []
+    assert clips == []
+    assert dispatched == []
+    assert inserted[-1]["snapshot_path"] is None
+    assert inserted[-1]["clip_path"] is None
+
+    # 2. Per-camera alert opt-in: alert is sent and prefixed with DEMO FEED banner
+    cam_state["settings_profile"] = {"provider": "tfl_jamcams", "is_external": True, "allow_alerts": True}
+    snaps2, clips2 = run_two_frames()
+    assert snaps2 == []
+    assert clips2 == []
+    assert len(dispatched) == 1
+    assert "DEMO FEED - real camera, automated detection, unverified" in dispatched[0].camera_name
+
+    # 3. Per-source evidence opt-in check
+    from api.public_cameras import external_evidence_storage_allowed
+    assert external_evidence_storage_allowed("tfl_guard_test", cam_state["source"], cam_state["settings_profile"]) is False
+    monkeypatch.setenv("EXTERNAL_FEED_ALLOW_EVIDENCE_SOURCES", "tfl_jamcams")
+    assert external_evidence_storage_allowed("tfl_guard_test", cam_state["source"], cam_state["settings_profile"]) is True
+    assert external_evidence_storage_allowed("caltrans_d7_1", "https://wzmedia.dot.ca.gov/D7/1.m3u8", {"provider": "caltrans"}) is False

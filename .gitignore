@@ -68,3 +68,5 @@ web/playwright-report/
 # SQLite & Incident Data
 data/*.db
 data/incidents/
+data/processed/
+data/evidence/

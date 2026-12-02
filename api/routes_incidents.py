@@ -19,6 +19,7 @@ from api.models import (
 logger = logging.getLogger("TrafficMonitor.API.RoutesIncidents")
 from api.range_response import create_range_response
 from api.compare import run_pipeline_simulation
+from api.public_cameras import external_evidence_storage_allowed
 
 router = APIRouter(prefix="/api/incidents", tags=["incidents"])
 
@@ -224,22 +225,37 @@ def get_incident_dossier_pdf(incident_id: str):
     if not inc:
         raise HTTPException(status_code=404, detail="Incident not found")
 
-    cached_pdf = dossier.get_cached_dossier_pdf(incident_id)
-    if cached_pdf and os.path.exists(cached_pdf):
-        return FileResponse(
-            cached_pdf,
-            media_type="application/pdf",
-            filename=f"{incident_id}_dossier.pdf",
-        )
+    cam = db.get_camera(inc.get("camera_id", ""))
+    allow_disk = external_evidence_storage_allowed(
+        camera_id=inc.get("camera_id", ""),
+        source=cam.get("source") if cam else None,
+        settings_profile=cam.get("settings_profile") if cam else None,
+        feed_kind=inc.get("feed_kind"),
+    )
+    if allow_disk:
+        cached_pdf = dossier.get_cached_dossier_pdf(incident_id)
+        if cached_pdf and os.path.exists(cached_pdf):
+            return FileResponse(
+                cached_pdf,
+                media_type="application/pdf",
+                filename=f"{incident_id}_dossier.pdf",
+            )
 
     try:
         data = dossier.assemble_dossier_data(incident_id)
-        out_path = os.path.join(dossier.INCIDENTS_DIR, f"{incident_id}_dossier.pdf")
-        dossier.generate_dossier_pdf(data, out_path=out_path)
-        return FileResponse(
-            out_path,
+        if allow_disk:
+            out_path = os.path.join(dossier.INCIDENTS_DIR, f"{incident_id}_dossier.pdf")
+            dossier.generate_dossier_pdf(data, out_path=out_path)
+            return FileResponse(
+                out_path,
+                media_type="application/pdf",
+                filename=f"{incident_id}_dossier.pdf",
+            )
+        pdf_bytes = dossier.generate_dossier_pdf(data, out_path=None)
+        return Response(
+            content=pdf_bytes,
             media_type="application/pdf",
-            filename=f"{incident_id}_dossier.pdf",
+            headers={"Content-Disposition": f"attachment; filename={incident_id}_dossier.pdf"},
         )
     except Exception as e:
         logger.error(f"Failed to generate dossier PDF for {incident_id}: {e}", exc_info=True)
@@ -298,14 +314,26 @@ def download_incident_bundle_zip(incident_id: str):
     if not inc:
         raise HTTPException(status_code=404, detail="Incident not found")
 
+    cam = db.get_camera(inc.get("camera_id", ""))
+    allow_disk = external_evidence_storage_allowed(
+        camera_id=inc.get("camera_id", ""),
+        source=cam.get("source") if cam else None,
+        settings_profile=cam.get("settings_profile") if cam else None,
+        feed_kind=inc.get("feed_kind"),
+    )
+
     try:
         data = dossier.assemble_dossier_data(incident_id)
 
-        # Ensure PDF exists in cache
-        cached_pdf = dossier.get_cached_dossier_pdf(incident_id)
-        if not cached_pdf or not os.path.exists(cached_pdf):
-            cached_pdf = os.path.join(dossier.INCIDENTS_DIR, f"{incident_id}_dossier.pdf")
-            dossier.generate_dossier_pdf(data, out_path=cached_pdf)
+        pdf_bytes: Optional[bytes] = None
+        cached_pdf: Optional[str] = None
+        if allow_disk:
+            cached_pdf = dossier.get_cached_dossier_pdf(incident_id)
+            if not cached_pdf or not os.path.exists(cached_pdf):
+                cached_pdf = os.path.join(dossier.INCIDENTS_DIR, f"{incident_id}_dossier.pdf")
+                dossier.generate_dossier_pdf(data, out_path=cached_pdf)
+        else:
+            pdf_bytes = dossier.generate_dossier_pdf(data, out_path=None)
 
         json_payload = dossier.generate_dossier_json(data)
         cap_xml = dossier.generate_dossier_cap_xml(data)
@@ -313,8 +341,10 @@ def download_incident_bundle_zip(incident_id: str):
         zip_buffer = io.BytesIO()
         with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zf:
             # 1. Dossier PDF
-            if os.path.exists(cached_pdf):
+            if cached_pdf and os.path.exists(cached_pdf):
                 zf.write(cached_pdf, arcname=f"{incident_id}_dossier.pdf")
+            elif pdf_bytes is not None:
+                zf.writestr(f"{incident_id}_dossier.pdf", pdf_bytes)
 
             # 2. Dossier JSON
             zf.writestr(f"{incident_id}_dossier.json", json.dumps(json_payload, indent=2))

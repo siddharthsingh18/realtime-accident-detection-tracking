@@ -208,6 +208,16 @@ The system provides on-demand generation of comprehensive, legally compliant inc
 > ```
 > Every generated report carries a mandatory disclaimer: *"Automatically generated detection evidence. Requires human verification."*
 
+### Privacy & External Road-Camera Policy
+
+- **Public cameras depict public roadways**: external feeds (such as TfL JamCams or DOT cameras) can show vehicles and people in public spaces.
+- **No individual identification**: this system does not identify people, perform facial recognition, or enable license-plate reading (ALPR/LPR).
+- **No republication**: external road-camera footage must not be redistributed or republished. Inspect source terms in [docs/data-sources.md](docs/data-sources.md) before enabling any data persistence.
+- **Safe defaults for external feeds**:
+  - Outbound notifications (Telegram, Slack, email, webhooks) are **disabled by default** (`EXTERNAL_FEED_ALLOW_ALERTS=false`). When explicitly enabled per camera or via environment configuration, alerts are labeled `"DEMO FEED - real camera, automated detection, unverified"`.
+  - Saving evidence clips, snapshots, or dossier PDFs to disk from external feeds is **disabled by default** (`EXTERNAL_FEED_SAVE_EVIDENCE=false`) unless explicitly allowed per source via `EXTERNAL_FEED_ALLOW_EVIDENCE_SOURCES`. Any saved frames under `data/incidents/` remain excluded from git via `.gitignore`.
+  - Looping clips and single-frame snapshot feeds are never labeled as live video streams; cameras remain **Idle - open to start analysis** until opened by an operator (up to 4 concurrent sessions).
+
 ---
 
 ## Interactive GIS Map & Spatial Situational Awareness
