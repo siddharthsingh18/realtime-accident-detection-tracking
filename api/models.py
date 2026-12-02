@@ -199,6 +199,7 @@ class IncidentItem(BaseModel):
     model_info: Dict[str, Any] = Field(default_factory=dict)
     kinematics: Optional[Dict[str, Any]] = None
     time_series: Optional[Dict[str, Any]] = None
+    feed_kind: Optional[str] = "local_file"
     is_deleted: int = 0
 
 

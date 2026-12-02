@@ -54,6 +54,7 @@ def load_dataset_metadata(eval_dir: str = "eval") -> Tuple[Dict[str, Dict[str, A
             labels_map[fname] = {
                 "label": r.get("label", "").strip().lower(),
                 "crash_onset_sec": onset,
+                "feed_kind": (r.get("feed_kind") or "local_file").strip().lower(),
                 "condition_tags": [t.strip().lower() for t in r.get("condition_tags", "").replace("|", ",").replace(";", ",").split(",") if t.strip()],
             }
 
@@ -294,6 +295,9 @@ def run_evaluation(
     for idx, fname in enumerate(sorted_files, start=1):
         meta = labels_map[fname]
         split = splits_map.get(fname, "dev")
+        if meta.get("feed_kind") in ("looping_clip", "snapshot"):
+            print(f"[{idx}/{len(sorted_files)}] Skipping '{fname}' (feed_kind={meta['feed_kind']} excluded from evaluation).")
+            continue
         if split_filter != "all" and split != split_filter:
             continue
 

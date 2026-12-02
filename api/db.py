@@ -119,6 +119,11 @@ def init_db():
                 pass
 
             try:
+                cur.execute("ALTER TABLE incidents ADD COLUMN feed_kind TEXT;")
+            except sqlite3.OperationalError:
+                pass
+
+            try:
                 cur.execute("ALTER TABLE cameras ADD COLUMN heading REAL;")
             except sqlite3.OperationalError:
                 pass
@@ -172,6 +177,7 @@ def insert_incident(
     snapshot_after_path: Optional[str] = None,
     time_series: Optional[Dict[str, Any]] = None,
     static_filter: Optional[Dict[str, Any]] = None,
+    feed_kind: Optional[str] = None,
 ) -> Dict[str, Any]:
     conn = get_connection()
     try:
@@ -180,6 +186,11 @@ def insert_incident(
         if static_filter and static_filter.get("is_static"):
             init_note = "possible static wreck"
 
+        resolved_feed_kind = feed_kind
+        if not resolved_feed_kind:
+            cam = get_camera(camera_id)
+            resolved_feed_kind = cam.get("feed_kind") if cam else "local_file"
+
         with conn:
             conn.execute("""
             INSERT OR REPLACE INTO incidents (
@@ -187,8 +198,8 @@ def insert_incident(
                 confirmed_at, peak_conf, bbox_json, involved_ids_json,
                 snapshot_path, snapshot_before_path, snapshot_after_path,
                 clip_path, settings_json, model_info_json,
-                kinematics_json, time_series_json, static_filter_json, verdict_note
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                kinematics_json, time_series_json, static_filter_json, verdict_note, feed_kind
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (
                 incident_id,
                 camera_id,
@@ -209,6 +220,7 @@ def insert_incident(
                 json.dumps(time_series) if time_series else None,
                 json.dumps(static_filter) if static_filter else None,
                 init_note,
+                resolved_feed_kind or "local_file",
             ))
         return get_incident(incident_id) or {}
     finally:
@@ -403,7 +415,8 @@ def list_incidents(
 def get_stats(from_date: Optional[str] = None, to_date: Optional[str] = None, camera_id: Optional[str] = None) -> Dict[str, Any]:
     conn = get_connection()
     try:
-        clauses = ["is_deleted = 0"]
+        # Exclude looping_clip and snapshot incidents from evaluation/analytics false-alarm rates
+        clauses = ["is_deleted = 0", "COALESCE(feed_kind, 'local_file') NOT IN ('looping_clip', 'snapshot')"]
         params: List[Any] = []
 
         if from_date:
@@ -606,6 +619,7 @@ def _format_incident_row(row: Dict[str, Any]) -> Dict[str, Any]:
     row["kinematics"] = json.loads(row.get("kinematics_json") or "null") if row.get("kinematics_json") else None
     row["time_series"] = json.loads(row.get("time_series_json") or "null") if row.get("time_series_json") else None
     row["static_filter"] = json.loads(row.get("static_filter_json") or "null") if row.get("static_filter_json") else None
+    row["feed_kind"] = row.get("feed_kind") or "local_file"
     return row
 
 

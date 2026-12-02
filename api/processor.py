@@ -131,6 +131,12 @@ class FrameProcessor:
         self.session_id = session_id or f"sess_{camera_id}_{int(time.time())}"
         self.ignore_region = ignore_region or []
         self.stream_kind = stream_kind
+        self.feed_kind = {
+            "snapshot": "snapshot",
+            "looping_clip": "looping_clip",
+            "live": "live_stream",
+            "file": "local_file",
+        }.get(stream_kind, "local_file")
 
         # Timeouts in frames
         self.persistence_frames = seconds_to_frames(self.settings.persistence_seconds, self.fps)
@@ -230,11 +236,16 @@ class FrameProcessor:
         self.active_incidents_by_zone: Dict[int, str] = {}
         self.dropped_frames: int = 0
         self.last_frame_time = time.time()
-        self._seen_loop_incident_keys: Set[Tuple[int, int, str]] = set()
+        self.clip_version: str = "v0"
+        self._seen_loop_incident_keys: Set[Tuple[str, int, int, str]] = set()
         self._dedupe_loop_incidents: bool = False
 
-    def reset_loop_state(self, is_identical_loop: bool = True):
-        """Reset tracker and state-machine buffers when a looping clip restarts."""
+    def reset_loop_state(
+        self,
+        is_identical_loop: bool = True,
+        clip_version: Optional[str] = None,
+    ):
+        """Reset tracker and state-machine buffers when a looping clip restarts or changes."""
         if hasattr(self.tracker, "reset"):
             self.tracker.reset()
         if hasattr(self.collision_detector, "reset"):
@@ -244,11 +255,11 @@ class FrameProcessor:
         self.previous_confirmed_zone_ids.clear()
         self.active_incidents_by_zone.clear()
         self.zone_origins.clear()
-        if is_identical_loop:
-            self._dedupe_loop_incidents = True
-        else:
-            self._dedupe_loop_incidents = False
-            self._seen_loop_incident_keys.clear()
+        if clip_version:
+            self.clip_version = clip_version
+        elif not is_identical_loop:
+            self.clip_version = f"v_{int(time.time() * 1000)}"
+        self._dedupe_loop_incidents = is_identical_loop
 
     def update_settings(self, new_settings: PipelineSettings):
         if new_settings.half_precision and (
@@ -341,6 +352,16 @@ class FrameProcessor:
 
         effective_fps = current_fps or self.fps
         h, w = frame.shape[:2]
+
+        if self.stream_kind == "snapshot":
+            return self._process_single_frame_snapshot(
+                frame=frame,
+                timestamp_ms=timestamp_ms,
+                frame_idx=frame_idx,
+                effective_fps=effective_fps,
+                encode_preview=encode_preview,
+                t0=t0,
+            )
 
         # 1. Track Vehicles with BoT-SORT & 2. Detect Accidents with Custom YOLO Detector
         # Guarded by _inference_lock to ensure thread-safe forward passes on CPU across concurrent streams
@@ -456,12 +477,23 @@ class FrameProcessor:
             target_zone = next((z for z in confirmed_accidents if z.zone_id == zid), None)
             bbox_coords = tuple(float(c) for c in target_zone.bbox) if target_zone else None
             origin_label = self.zone_origins.get(zid, "detector")
-            if bbox_coords is not None:
+            if (
+                bbox_coords is not None
+                and (
+                    self.stream_kind == "looping_clip"
+                    or self.feed_kind == "looping_clip"
+                    or self._dedupe_loop_incidents
+                )
+            ):
                 cx = (bbox_coords[0] + bbox_coords[2]) / 2.0
                 cy = (bbox_coords[1] + bbox_coords[3]) / 2.0
-                dedupe_key = (round(cx / 50.0), round(cy / 50.0), origin_label)
-                if self._dedupe_loop_incidents and dedupe_key in self._seen_loop_incident_keys:
-                    logger.info("Skipping duplicate confirmed alert on unchanged looping clip for Zone #%s", zid)
+                dedupe_key = (self.clip_version, round(cx / 50.0), round(cy / 50.0), origin_label)
+                if dedupe_key in self._seen_loop_incident_keys:
+                    logger.info(
+                        "Skipping duplicate confirmed alert on clip version %s for Zone #%s",
+                        self.clip_version,
+                        zid,
+                    )
                     continue
                 self._seen_loop_incident_keys.add(dedupe_key)
             details_suffix = " (possible static wreck)" if target_zone and getattr(target_zone, "static_filter", None) and target_zone.static_filter.get("is_static") else ""
@@ -588,6 +620,7 @@ class FrameProcessor:
                         kinematics=target_zone.kinematics,
                         time_series=time_series_data,
                         static_filter=getattr(target_zone, "static_filter", None),
+                        feed_kind=self.feed_kind,
                     )
 
                     # Schedule clip capture
@@ -754,3 +787,115 @@ class FrameProcessor:
         if not ret:
             raise RuntimeError("Failed to encode preview frame as JPEG")
         return jpeg_buffer.tobytes()
+
+    def _process_single_frame_snapshot(
+        self,
+        frame: np.ndarray,
+        timestamp_ms: int,
+        frame_idx: int,
+        effective_fps: float,
+        encode_preview: bool,
+        t0: float,
+    ) -> Tuple[bytes, TelemetryMessage, np.ndarray]:
+        """Run single-frame detection only for snapshot feeds (no tracker, kinematics, or confirmation)."""
+        h, w = frame.shape[:2]
+        with _inference_lock:
+            t_v0 = time.time()
+            vehicle_dets: List[Dict[str, Any]] = []
+            if hasattr(self.detector, "detect_vehicles"):
+                try:
+                    vehicle_dets = self.detector.detect_vehicles(frame)
+                except Exception:
+                    vehicle_dets = []
+            t_vehicle = (time.time() - t_v0) * 1000
+
+            t_a0 = time.time()
+            try:
+                raw_accidents = self.detector.detect_accidents(frame, frame_idx=frame_idx)
+            except TypeError:
+                raw_accidents = self.detector.detect_accidents(frame)
+            t_accident = (time.time() - t_a0) * 1000
+
+        valid_raw = [
+            acc for acc in raw_accidents if not self.is_in_ignore_region(acc["bbox"], frame_w=w, frame_h=h)
+        ]
+
+        t_r0 = time.time()
+        annotated_frame = frame.copy()
+        for vd in vehicle_dets:
+            x1, y1, x2, y2 = map(int, vd["bbox"])
+            cv2.rectangle(annotated_frame, (x1, y1), (x2, y2), (230, 160, 50), 2)
+            self.visualizer.draw_label(
+                annotated_frame,
+                f"{vd.get('class_name', 'vehicle')} {vd.get('conf', 0.0):.2f}",
+                (x1, max(18, y1)),
+                (230, 160, 50),
+            )
+        zone_telemetry: List[ZoneTelemetry] = []
+        for idx, acc in enumerate(valid_raw, start=1):
+            x1, y1, x2, y2 = map(int, acc["bbox"])
+            cv2.rectangle(annotated_frame, (x1, y1), (x2, y2), (0, 140, 255), 2)
+            self.visualizer.draw_label(
+                annotated_frame,
+                f"Single-Frame Detection {acc['conf']:.2f}",
+                (x1, max(18, y1)),
+                (0, 140, 255),
+            )
+            zone_telemetry.append(
+                ZoneTelemetry(
+                    zone_id=idx,
+                    status="TENTATIVE",
+                    conf=float(acc["conf"]),
+                    bbox=(
+                        float(acc["bbox"][0]),
+                        float(acc["bbox"][1]),
+                        float(acc["bbox"][2]),
+                        float(acc["bbox"][3]),
+                    ),
+                    involved_vehicle_ids=[],
+                    first_seen_frame=frame_idx,
+                    origin="detector",
+                )
+            )
+        self.visualizer.draw_label(
+            annotated_frame,
+            "SNAPSHOT MODE - SINGLE-FRAME DETECTIONS ONLY",
+            (12, 28),
+            (30, 30, 30),
+        )
+        t_render = (time.time() - t_r0) * 1000
+
+        preview_h, preview_w = h, w
+        max_width = self.settings.preview_max_width
+        if max_width > 0 and w > max_width:
+            preview_h = max(1, round(h * max_width / w))
+            preview_w = max_width
+        jpeg_bytes = self.encode_preview(annotated_frame) if encode_preview else b""
+
+        telemetry = TelemetryMessage(
+            frame_idx=frame_idx,
+            total_frames=self.total_frames,
+            fps=round(effective_fps, 2),
+            timestamp_ms=timestamp_ms,
+            camera_id=self.camera_id,
+            frame_size=FrameSize(w=preview_w, h=preview_h),
+            vehicles_in_frame=len(vehicle_dets),
+            vehicles_total_unique=0,
+            confirmed_accidents=0,
+            dropped_frames=self.dropped_frames,
+            inference_ms=InferenceBreakdown(
+                accident=round(t_accident, 1),
+                vehicle=round(t_vehicle, 1),
+                tracking=0.0,
+                logic=0.0,
+                render=round(t_render, 1),
+                total=round(t_vehicle + t_accident + t_render, 1),
+            ),
+            tracks=[],
+            zones=zone_telemetry,
+            events=[],
+            finished=False,
+            stream_kind="snapshot",
+            is_calibrated=bool(self.calibrator and getattr(self.calibrator, "is_calibrated", False)),
+        )
+        return jpeg_bytes, telemetry, annotated_frame

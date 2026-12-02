@@ -417,14 +417,19 @@ def test_snapshot_mode_suppresses_speed_and_kinematic_heuristics_and_loop_dedupe
         accident_inference_interval = 1
         accident_min_vehicle_distance_px = 0.0
 
+        def detect_vehicles(self, _frame, conf=None, classes=None):
+            return [{"bbox": [110.0, 110.0, 190.0, 190.0], "conf": 0.9, "class_id": 2, "class_name": "car"}]
+
         def detect_accidents(self, _frame, frame_idx=0):
             return [{"bbox": [100.0, 100.0, 220.0, 220.0], "conf": 0.9}]
 
     class FakeTracker:
         def __init__(self):
             self.reset_called = 0
+            self.update_called = 0
 
         def update(self, _frame, fps=None, timestamp_s=None):
+            self.update_called += 1
             v = TrackedVehicle(
                 track_id=7,
                 bbox=[110.0, 110.0, 190.0, 190.0],
@@ -444,7 +449,7 @@ def test_snapshot_mode_suppresses_speed_and_kinematic_heuristics_and_loop_dedupe
     monkeypatch.setattr("api.processor.load_camera_calibration", lambda *_a, **_kw: None)
     monkeypatch.setattr("api.processor.VehicleTracker", lambda **_kw: FakeTracker())
 
-    # 1. Snapshot mode suppresses speeds and collision heuristic
+    # 1. Snapshot mode skips temporal tracking, kinematics, and confirmation window (single-frame only)
     proc_snap = FrameProcessor(
         settings=PipelineSettings(confirm_seconds=0.02),
         fps=1.0,
@@ -452,18 +457,30 @@ def test_snapshot_mode_suppresses_speed_and_kinematic_heuristics_and_loop_dedupe
         stream_kind="snapshot",
     )
     col_called = {"called": False}
+    pers_called = {"called": False}
     monkeypatch.setattr(
         proc_snap.collision_detector,
         "detect",
         lambda *_a, **_kw: col_called.__setitem__("called", True) or [],
     )
+    monkeypatch.setattr(
+        proc_snap.persistence_mgr,
+        "update",
+        lambda *_a, **_kw: pers_called.__setitem__("called", True) or [],
+    )
     frame = np.zeros((120, 160, 3), dtype=np.uint8)
     _jpg, tel, _ann = proc_snap.process(frame, timestamp_ms=1000, frame_idx=0, encode_preview=False)
     assert col_called["called"] is False
+    assert pers_called["called"] is False
+    assert proc_snap.tracker.update_called == 0
     assert tel.stream_kind == "snapshot"
     assert tel.is_calibrated is False
-    assert tel.tracks[0].speed_px_s == 0.0
-    assert tel.tracks[0].speed_kmh is None
+    assert tel.tracks == []
+    assert tel.vehicles_in_frame == 1
+    assert tel.confirmed_accidents == 0
+    assert tel.events == []
+    assert len(tel.zones) == 1
+    assert tel.zones[0].status == "TENTATIVE"
 
     # 2. Looping clip reset clears tracker state and deduplicates identical loop alerts
     proc_loop = FrameProcessor(
@@ -472,7 +489,6 @@ def test_snapshot_mode_suppresses_speed_and_kinematic_heuristics_and_loop_dedupe
         camera_id="loop_proc_test",
         stream_kind="looping_clip",
     )
-    # Trigger confirmation on pass 1 (2 hits >= confirm_seconds)
     proc_loop.persistence_mgr = AccidentPersistenceManager(
         persistence_frames=5,
         confirm_hits=2,
@@ -490,9 +506,266 @@ def test_snapshot_mode_suppresses_speed_and_kinematic_heuristics_and_loop_dedupe
     _j1b, tel1b, _a1b = proc_loop.process(frame, timestamp_ms=1050, frame_idx=1, encode_preview=False)
     assert any(e.type == "confirmed" for e in tel1b.events)
 
-    proc_loop.reset_loop_state(is_identical_loop=True)
+    proc_loop.reset_loop_state(is_identical_loop=True, clip_version=proc_loop.clip_version)
     assert proc_loop.tracker.reset_called == 1
     _j2a, tel2a, _a2a = proc_loop.process(frame, timestamp_ms=2000, frame_idx=0, encode_preview=False)
     _j2b, tel2b, _a2b = proc_loop.process(frame, timestamp_ms=2050, frame_idx=1, encode_preview=False)
     assert not any(e.type == "confirmed" for e in tel2a.events)
     assert not any(e.type == "confirmed" for e in tel2b.events)
+
+
+def test_synthetic_looping_clip_3x_one_incident_no_boundary_spikes(monkeypatch):
+    # Build 6 distinct frames (600x800): frame 0 has a unique marker; frames 2..5 contain a crash bbox
+    base_frames = []
+    for i in range(6):
+        f = np.zeros((240, 320, 3), dtype=np.uint8)
+        cv2.rectangle(f, (20 + i * 30, 100), (60 + i * 30, 140), (200, 200, 200), -1)
+        base_frames.append(f)
+
+    # 3 loops of those 6 frames (18 frames total) simulating CAP_PROP_POS_FRAMES wrapping 5 -> 0
+    sequence = [(loop_idx, idx, base_frames[idx].copy()) for loop_idx in range(3) for idx in range(6)]
+
+    class LoopingFakeCap:
+        def __init__(self, *_a, **_kw):
+            self.cursor = -1
+
+        def isOpened(self):
+            return True
+
+        def set(self, *_a):
+            return True
+
+        def read(self):
+            if self.cursor + 1 >= len(sequence):
+                return False, None
+            self.cursor += 1
+            return True, sequence[self.cursor][2]
+
+        def get(self, prop):
+            if prop == cv2.CAP_PROP_FPS:
+                return 25.0
+            if prop == cv2.CAP_PROP_FRAME_COUNT:
+                return 6.0
+            if self.cursor >= 0 and self.cursor < len(sequence):
+                local_idx = sequence[self.cursor][1]
+                if prop == cv2.CAP_PROP_POS_FRAMES:
+                    return float(local_idx + 1)
+                if prop == cv2.CAP_PROP_POS_MSEC:
+                    return float(local_idx * 40.0)
+            return 0.0
+
+        def release(self):
+            pass
+
+    class KinematicBoundaryTracker:
+        """Simulates tracker kinematics that spike ONLY if reset() was not called on teleport."""
+
+        def __init__(self):
+            self.prev_x = None
+            self.reset_calls = 0
+
+        def update(self, _frame, fps=None, timestamp_s=None):
+            # Look at the cursor-tracked synthetic box position in base_frames
+            idx = max(0, fake_cap_ref["cap"].cursor) % 6
+            x1 = float(20 + idx * 30)
+            v = TrackedVehicle(
+                track_id=1,
+                bbox=[x1, 100.0, x1 + 40.0, 140.0],
+                conf=0.92,
+                class_id=2,
+                class_name="car",
+            )
+            if self.prev_x is not None and abs(x1 - self.prev_x) > 80.0:
+                # Teleport spike if reset was missed!
+                v.speed_px_s = 9000.0
+                v.acceleration = -9000.0
+            else:
+                v.speed_px_s = 750.0
+                v.acceleration = 0.0
+            self.prev_x = x1
+            return [v]
+
+        def reset(self):
+            self.prev_x = None
+            self.reset_calls += 1
+
+    class SyntheticCrashDetector:
+        device = "cpu"
+        accident_conf = 0.4
+        vehicle_conf = 0.35
+        accident_inference_interval = 1
+        accident_min_vehicle_distance_px = 0.0
+
+        def detect_accidents(self, frame, frame_idx=0):
+            # Trigger detection on frames 3, 4, 5 of each loop (marker shifted right)
+            if frame[120, 125, 0] > 0 or frame[120, 155, 0] > 0 or frame[120, 185, 0] > 0:
+                return [{"bbox": [110.0, 95.0, 210.0, 145.0], "conf": 0.91}]
+            return []
+
+    fake_cap_ref = {}
+
+    def make_cap(*args, **kwargs):
+        cap = LoopingFakeCap(*args, **kwargs)
+        fake_cap_ref["cap"] = cap
+        return cap
+
+    monkeypatch.setattr("api.session_manager.cv2.VideoCapture", make_cap)
+    monkeypatch.setattr("api.processor.get_shared_detector", lambda **_kw: SyntheticCrashDetector())
+    monkeypatch.setattr("api.processor.YOLO", lambda *_a, **_kw: object())
+    monkeypatch.setattr("api.processor.load_camera_calibration", lambda *_a, **_kw: None)
+    monkeypatch.setattr("api.processor.VehicleTracker", lambda **_kw: KinematicBoundaryTracker())
+
+    inserted_incidents = []
+    monkeypatch.setattr("api.processor.db.insert_incident", lambda **kw: inserted_incidents.append(kw) or kw)
+    monkeypatch.setattr("api.processor.db.get_camera", lambda _cid: None)
+
+    class NullProcessorPlaceholder:
+        pass
+
+    monkeypatch.setattr("api.session_manager.FrameProcessor", lambda **_kw: NullProcessorPlaceholder())
+
+    state = SessionState(
+        session_id="loop-3x-test",
+        source="stream",
+        camera_id="tfl_loop_3x",
+        source_path="https://example.com/JamCams_Test.mp4",
+    )
+    proc = FrameProcessor(
+        settings=PipelineSettings(confirm_seconds=0.05, use_collision_heuristic=True),
+        fps=25.0,
+        camera_id="tfl_loop_3x",
+        stream_kind="looping_clip",
+    )
+    proc.persistence_mgr = AccidentPersistenceManager(
+        persistence_frames=5,
+        confirm_hits=2,
+        confirm_window=4,
+        tentative_grace=1,
+        confirm_seconds=0.04,
+        confirm_window_seconds=0.5,
+    )
+    monkeypatch.setattr(proc.ring_buffer, "capture_snapshot", lambda *_a, **_kw: None)
+    monkeypatch.setattr(proc.ring_buffer, "schedule_clip_capture", lambda **_kw: None)
+    state.processor = proc
+
+    boundary_spikes = []
+    orig_detect = proc.collision_detector.detect
+
+    def spy_detect(tracked_vehicles, **kwargs):
+        for tv in tracked_vehicles:
+            if abs(getattr(tv, "acceleration", 0.0)) > 1000.0 or getattr(tv, "speed_px_s", 0.0) > 2000.0:
+                boundary_spikes.append((getattr(tv, "track_id", None), tv.speed_px_s, tv.acceleration))
+        return orig_detect(tracked_vehicles, **kwargs)
+
+    monkeypatch.setattr(proc.collision_detector, "detect", spy_detect)
+
+    confirmed_events = []
+    for global_idx in range(len(sequence)):
+        ret, frame = state.read_frame()
+        assert ret is True and frame is not None
+        _jpg, tel, _ann = proc.process(frame, timestamp_ms=global_idx * 40, frame_idx=global_idx, encode_preview=False)
+        confirmed_events.extend([e for e in tel.events if e.type == "confirmed"])
+
+    state.cleanup()
+    # 3 loops => 2 wrap boundaries -> tracker reset twice, zero teleport spikes, only 1 confirmed incident
+    assert proc.tracker.reset_calls == 2
+    assert boundary_spikes == []
+    assert len(confirmed_events) == 1
+    assert len(inserted_incidents) == 1
+    assert inserted_incidents[0]["feed_kind"] == "looping_clip"
+
+
+def test_incident_feed_kind_and_analytics_exclusion(tmp_path):
+    db.init_db()
+    inc_ids = []
+    try:
+        db.insert_incident(
+            incident_id="inc_eval_local",
+            camera_id="cam_local",
+            session_id="s1",
+            zone_id=1,
+            origin="detector",
+            confirmed_at="2026-01-01T00:00:00+00:00",
+            peak_conf=0.9,
+            bbox=[0, 0, 10, 10],
+            involved_ids=[],
+            snapshot_path=None,
+            clip_path=None,
+            settings={},
+            model_info={},
+            feed_kind="local_file",
+        )
+        inc_ids.append("inc_eval_local")
+        db.update_incident_verdict("inc_eval_local", "false_alarm")
+
+        db.insert_incident(
+            incident_id="inc_eval_loop",
+            camera_id="cam_loop",
+            session_id="s2",
+            zone_id=1,
+            origin="detector",
+            confirmed_at="2026-01-01T00:00:00+00:00",
+            peak_conf=0.9,
+            bbox=[0, 0, 10, 10],
+            involved_ids=[],
+            snapshot_path=None,
+            clip_path=None,
+            settings={},
+            model_info={},
+            feed_kind="looping_clip",
+        )
+        inc_ids.append("inc_eval_loop")
+        db.update_incident_verdict("inc_eval_loop", "false_alarm")
+
+        db.insert_incident(
+            incident_id="inc_eval_snap",
+            camera_id="cam_snap",
+            session_id="s3",
+            zone_id=1,
+            origin="detector",
+            confirmed_at="2026-01-01T00:00:00+00:00",
+            peak_conf=0.9,
+            bbox=[0, 0, 10, 10],
+            involved_ids=[],
+            snapshot_path=None,
+            clip_path=None,
+            settings={},
+            model_info={},
+            feed_kind="snapshot",
+        )
+        inc_ids.append("inc_eval_snap")
+
+        loop_row = db.get_incident("inc_eval_loop")
+        assert loop_row is not None
+        assert loop_row["feed_kind"] == "looping_clip"
+
+        stats = db.get_stats(camera_id="cam_loop")
+        assert stats["total_incidents"] == 0
+        assert stats["false_alarm_share"] == 0.0
+        assert stats["false_alarm_count"] == 0
+
+        stats_snap = db.get_stats(camera_id="cam_snap")
+        assert stats_snap["total_incidents"] == 0
+
+        stats_local = db.get_stats(camera_id="cam_local")
+        assert stats_local["total_incidents"] == 1
+        assert stats_local["false_alarm_count"] == 1
+
+        # Also verify evaluate.py load_dataset_metadata parses feed_kind cleanly
+        from scripts.evaluate import load_dataset_metadata
+        (tmp_path / "labels.csv").write_text(
+            "filename,label,crash_onset_sec,condition_tags,feed_kind\n"
+            "a.mp4,positive,2.0,clear,local_file\n"
+            "b.mp4,positive,1.0,loop,looping_clip\n",
+            encoding="utf-8",
+        )
+        (tmp_path / "splits.csv").write_text("filename,split\na.mp4,dev\nb.mp4,dev\n", encoding="utf-8")
+        labels_map, _splits = load_dataset_metadata(str(tmp_path))
+        assert labels_map["a.mp4"]["feed_kind"] == "local_file"
+        assert labels_map["b.mp4"]["feed_kind"] == "looping_clip"
+    finally:
+        with db.get_connection() as conn:
+            for iid in inc_ids:
+                conn.execute("DELETE FROM verdict_audit WHERE incident_id = ?", (iid,))
+                conn.execute("DELETE FROM incidents WHERE id = ?", (iid,))
+            conn.commit()

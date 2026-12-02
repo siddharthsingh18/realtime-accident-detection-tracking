@@ -179,6 +179,46 @@ class DualDetector:
         )
         return self._parse_accident_boxes(results)
 
+    def detect_vehicles(
+        self,
+        frame: np.ndarray,
+        conf: Optional[float] = None,
+        classes: Optional[List[int]] = None,
+    ) -> List[Dict[str, Any]]:
+        """Run single-frame vehicle detection without multi-frame tracking (used for snapshot feeds)."""
+        target_classes = classes if classes is not None else [1, 2, 3, 5, 7]
+        precision_options = {"quantize": 16} if self.half_precision else {}
+        results = self.vehicle_model.predict(
+            source=frame,
+            conf=conf if conf is not None else self.vehicle_conf,
+            iou=0.50,
+            classes=target_classes,
+            imgsz=self.imgsz,
+            device=self.device,
+            verbose=False,
+            **precision_options,
+        )
+        detections: List[Dict[str, Any]] = []
+        if not results or len(results) == 0:
+            return detections
+        boxes = results[0].boxes
+        if boxes is None or len(boxes) == 0:
+            return detections
+        for box in boxes:
+            xyxy = box.xyxy[0].cpu().numpy().tolist()
+            box_conf = float(box.conf[0].cpu().numpy())
+            cls_id = int(box.cls[0].cpu().numpy())
+            cls_name = self.vehicle_model.names.get(cls_id, f"vehicle_{cls_id}")
+            detections.append(
+                {
+                    "bbox": [float(xyxy[0]), float(xyxy[1]), float(xyxy[2]), float(xyxy[3])],
+                    "conf": box_conf,
+                    "class_id": cls_id,
+                    "class_name": str(cls_name),
+                }
+            )
+        return detections
+
     def _detect_accidents_sahi(self, frame: np.ndarray) -> List[Dict[str, Any]]:
         H, W = frame.shape[:2]
         slice_sz = min(self.sahi_slice_size, min(H, W))

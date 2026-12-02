@@ -296,17 +296,57 @@ class SessionState:
                     if self.reconnect_rtsp():
                         ret, frame = self.cap.read()
                 if ret and frame is not None and getattr(self, "stream_kind", "") == "looping_clip":
+                    pos_frames = None
+                    pos_msec = None
+                    try:
+                        raw_pf = self.cap.get(cv2.CAP_PROP_POS_FRAMES)
+                        if raw_pf is not None and raw_pf >= 0:
+                            pos_frames = float(raw_pf)
+                        raw_pm = self.cap.get(cv2.CAP_PROP_POS_MSEC)
+                        if raw_pm is not None and raw_pm >= 0:
+                            pos_msec = float(raw_pm)
+                    except Exception:
+                        pass
+
+                    prev_pos_frames = getattr(self, "_last_pos_frames", None)
+                    prev_pos_msec = getattr(self, "_last_pos_msec", None)
+                    pos_wrapped = (
+                        (
+                            prev_pos_frames is not None
+                            and prev_pos_frames > 1.0
+                            and pos_frames is not None
+                            and pos_frames + 1.0 < prev_pos_frames
+                        )
+                        or (
+                            prev_pos_msec is not None
+                            and prev_pos_msec > 500.0
+                            and pos_msec is not None
+                            and pos_msec + 250.0 < prev_pos_msec
+                        )
+                    )
+                    if pos_frames is not None:
+                        self._last_pos_frames = pos_frames
+                    if pos_msec is not None:
+                        self._last_pos_msec = pos_msec
+
                     frame_hash = self._fingerprint_frame(frame)
+                    clip_ver = f"v_{frame_hash[:16]}"
                     prev_hash = getattr(self, "_clip_first_frame_hash", None)
                     if prev_hash is None:
                         self._clip_first_frame_hash = frame_hash
-                    elif getattr(self, "_need_loop_reset_check", False):
+                        proc = getattr(self, "processor", None)
+                        if proc is not None and hasattr(proc, "clip_version"):
+                            proc.clip_version = clip_ver
+                    elif getattr(self, "_need_loop_reset_check", False) or pos_wrapped:
                         self._need_loop_reset_check = False
                         is_identical = frame_hash == prev_hash
                         self._clip_first_frame_hash = frame_hash
                         proc = getattr(self, "processor", None)
                         if proc is not None and hasattr(proc, "reset_loop_state"):
-                            proc.reset_loop_state(is_identical_loop=is_identical)
+                            proc.reset_loop_state(
+                                is_identical_loop=is_identical,
+                                clip_version=clip_ver,
+                            )
                 return ret, frame
             except Exception as e:
                 logger.warning(f"Error reading frame for session {self.session_id}: {e}")
