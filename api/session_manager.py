@@ -20,6 +20,7 @@ from api.public_cameras import (
     get_snapshot_poll_interval_s,
     is_snapshot_url,
     open_safe_url,
+    redact_url,
 )
 from api import db
 
@@ -156,7 +157,7 @@ class SessionState:
             self._snapshot_poll_interval_s = get_snapshot_poll_interval_s(self.source_path)
             ok, _frame = self._fetch_snapshot_frame()
             if not ok:
-                raise RuntimeError(f"Could not fetch live camera snapshot: {self.source_path}")
+                raise RuntimeError(f"Could not fetch camera snapshot: {redact_url(self.source_path)}")
             self.fps = max(0.01, 1.0 / self._snapshot_poll_interval_s)
             self.total_frames = None
         elif self._is_live_stream():
@@ -168,7 +169,7 @@ class SessionState:
             if hasattr(cv2, "CAP_PROP_READ_TIMEOUT_MSEC"):
                 self.cap.set(cv2.CAP_PROP_READ_TIMEOUT_MSEC, read_timeout_ms)
             if not self.cap.isOpened():
-                raise RuntimeError(f"Could not open live stream: {self.source_path}")
+                raise RuntimeError(f"Could not open stream: {redact_url(self.source_path)}")
             raw_fps = self.cap.get(cv2.CAP_PROP_FPS)
             self.fps = resolve_fps(raw_fps)
             self.total_frames = None
@@ -240,7 +241,7 @@ class SessionState:
                         self._need_loop_reset_check = True
                     return True
         except Exception as e:
-            logger.warning("Live stream reconnect failed for session %s: %s", self.session_id, e)
+            logger.warning("Stream reconnect failed for session %s: %s", self.session_id, type(e).__name__)
         self.health_state = "offline"
         self.status = "offline"
         return False
@@ -274,7 +275,7 @@ class SessionState:
                         self.reconnect_attempt = 0
                         return True, frame
                 except Exception as e:
-                    logger.warning("Snapshot fetch failed for session %s: %s", self.session_id, e)
+                    logger.warning("Snapshot fetch failed for session %s: %s", self.session_id, type(e).__name__)
                 self.health_state = "reconnecting"
                 self.status = "reconnecting"
                 if self.reconnect_rtsp():

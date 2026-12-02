@@ -41,6 +41,10 @@ def mock_public_dns(monkeypatch):
             return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 0))]
         if host == "rebind-meta.test":
             return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("169.254.169.254", 0))]
+        if host == "rebind-private.test":
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.5", 0))]
+        if host == "rebind-lan.test":
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.168.1.10", 0))]
         return real_getaddrinfo(host, port, *args, **kwargs)
 
     monkeypatch.setattr("api.public_cameras.socket.getaddrinfo", fake_getaddrinfo)
@@ -69,6 +73,8 @@ def test_validate_stream_url_allows_public_streams(monkeypatch):
         "rtsp://user:pass@127.0.0.1:554/live",
         "http://rebind.test/live.m3u8",
         "https://rebind-meta.test/latest",
+        "http://rebind-private.test/live.m3u8",
+        "https://rebind-lan.test/cam.jpg",
     ],
 )
 def test_validate_stream_url_rejects_ssrf_vectors(bad_url, monkeypatch):
@@ -863,3 +869,36 @@ def test_external_feed_alerts_and_storage_disabled_by_default_and_demo_labeled_w
     monkeypatch.setenv("EXTERNAL_FEED_ALLOW_EVIDENCE_SOURCES", "tfl_jamcams")
     assert external_evidence_storage_allowed("tfl_guard_test", cam_state["source"], cam_state["settings_profile"]) is True
     assert external_evidence_storage_allowed("caltrans_d7_1", "https://wzmedia.dot.ca.gov/D7/1.m3u8", {"provider": "caltrans"}) is False
+
+
+def test_redact_url_and_session_error_never_leaks_tokens(monkeypatch):
+    from api.public_cameras import redact_url
+
+    raw = "https://user:secretpass@api.tfl.gov.uk/Place/Type/JamCam?app_key=MY_SECRET_KEY&foo=bar"
+    redacted = redact_url(raw)
+    assert "MY_SECRET_KEY" not in redacted
+    assert "secretpass" not in redacted
+    assert "foo=bar" in redacted
+
+    monkeypatch.setattr("api.session_manager.FrameProcessor", lambda **_kw: object())
+
+    class ClosedCap:
+        def isOpened(self):
+            return False
+
+        def set(self, *_a):
+            return True
+
+        def release(self):
+            pass
+
+    monkeypatch.setattr("api.session_manager.cv2.VideoCapture", lambda *_a, **_kw: ClosedCap())
+    with pytest.raises(RuntimeError) as exc_info:
+        SessionState(
+            session_id="secret-url-test",
+            source="stream",
+            camera_id="tfl_secret",
+            source_path="https://example.com/stream.mp4?token=TOP_SECRET_TOKEN_999&cam=1",
+        )
+    assert "TOP_SECRET_TOKEN_999" not in str(exc_info.value)
+    assert "cam=1" in str(exc_info.value)
