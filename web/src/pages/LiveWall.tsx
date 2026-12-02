@@ -42,6 +42,7 @@ export const LiveWall: React.FC = () => {
     devToolsEnabled,
     setDevToolsEnabled,
     setCameraStatus,
+    addToast,
   } = useSessionStore(
     useShallow((s) => ({
       wallLayout: s.wallLayout,
@@ -54,6 +55,7 @@ export const LiveWall: React.FC = () => {
       devToolsEnabled: s.devToolsEnabled,
       setDevToolsEnabled: s.setDevToolsEnabled,
       setCameraStatus: s.setCameraStatus,
+      addToast: s.addToast,
     }))
   );
 
@@ -62,6 +64,7 @@ export const LiveWall: React.FC = () => {
   const [selectedTileIndex, setSelectedTileIndex] = useState<number>(0);
   const [maxActiveFeeds, setMaxActiveFeeds] = useState<number>(4);
   const [pausedFeeds, setPausedFeeds] = useState<Record<string, boolean>>({});
+  const [wallError, setWallError] = useState<string | null>(null);
 
   const togglePauseFeed = (camId: string) => {
     setPausedFeeds((prev) => ({ ...prev, [camId]: !prev[camId] }));
@@ -249,6 +252,22 @@ export const LiveWall: React.FC = () => {
         </div>
       </GlassCard>
 
+      {wallError && (
+        <div
+          role="alert"
+          className="p-3 bg-rose-950/85 border border-rose-700 text-rose-200 text-xs rounded-xl flex items-center justify-between gap-2 shadow-lg font-mono"
+        >
+          <span>{wallError}</span>
+          <button
+            type="button"
+            onClick={() => setWallError(null)}
+            className="text-rose-300 hover:text-white underline shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {/* Camera Grid Tiles with FLIP animation or Empty State */}
       {displayedCameras.length === 0 ? (
         <div className="p-10 text-center bg-slate-900/60 dark:bg-slate-950/70 border border-slate-800/80 rounded-2xl space-y-4 max-w-lg mx-auto shadow-xl font-sans my-6 animate-fade-in">
@@ -345,6 +364,15 @@ export const LiveWall: React.FC = () => {
                         setActiveCameraId(camId);
                         navigate(`/camera/${camId}`);
                       }}
+                      onStreamError={(msg) => {
+                        setWallError(msg);
+                        addToast({
+                          type: "info",
+                          title: `Camera ${camId} Stream Error`,
+                          message: msg,
+                          cameraId: camId,
+                        });
+                      }}
                     />
                   </motion.div>
                 );
@@ -372,6 +400,7 @@ interface TileProps {
   onClick: () => void;
   onDoubleClick: () => void;
   onExpand: () => void;
+  onStreamError?: (message: string) => void;
 }
 
 const CameraTile: React.FC<TileProps> = ({
@@ -388,6 +417,7 @@ const CameraTile: React.FC<TileProps> = ({
   onClick,
   onDoubleClick,
   onExpand,
+  onStreamError,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [latestFrame, setLatestFrame] = useState<Blob | null>(null);
@@ -421,11 +451,15 @@ const CameraTile: React.FC<TileProps> = ({
         step++;
       }, 500);
     } else {
+      const lowerSource = source.toLowerCase();
       const sessionSource =
         source === "sample1" || source === "sample2" || source === "webcam"
           ? source
-          : source.toLowerCase().startsWith("rtsp")
-          ? "rtsp"
+          : lowerSource.startsWith("rtsp://") ||
+            lowerSource.startsWith("rtsps://") ||
+            lowerSource.startsWith("http://") ||
+            lowerSource.startsWith("https://")
+          ? "stream"
           : "sample1";
       api
         .createSession(sessionSource, undefined, undefined, cameraId)
@@ -440,14 +474,19 @@ const CameraTile: React.FC<TileProps> = ({
           });
           ws.connect();
         })
-        .catch((e) => console.warn(`Could not start stream for tile ${cameraId}:`, e));
+        .catch((e: any) => {
+          const msg = e?.message || `Could not start stream for ${cameraId}.`;
+          console.warn(`Could not start stream for tile ${cameraId}:`, e);
+          setCameraStatus(cameraId, "error");
+          onStreamError?.(msg);
+        });
     }
 
     return () => {
       if (ws) ws.close();
       if (mockInterval) clearInterval(mockInterval);
     };
-  }, [cameraId, name, source, isMock, isPaused, setCameraTelemetry, setCameraStatus]);
+  }, [cameraId, name, source, isMock, isPaused, setCameraTelemetry, setCameraStatus, onStreamError]);
 
   // Draw bitmap on canvas
   useEffect(() => {

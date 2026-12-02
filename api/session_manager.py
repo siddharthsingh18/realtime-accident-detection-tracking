@@ -1,17 +1,26 @@
 import os
 os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = "threads;1"
+import hashlib
 import uuid
 import logging
 import threading
 import random
 import time
+import urllib.error
+import urllib.request
 from typing import Dict, Optional, List
 import cv2
+import numpy as np
 from fastapi import HTTPException
 
 from src import resolve_fps
 from api.models import PipelineSettings, SessionSystemInfo
 from api.processor import FrameProcessor
+from api.public_cameras import (
+    get_snapshot_poll_interval_s,
+    is_snapshot_url,
+    open_safe_url,
+)
 from api import db
 
 logger = logging.getLogger("TrafficMonitor.API.Sessions")
@@ -70,6 +79,14 @@ class SessionState:
         self.health_state: str = "connecting"
         self.reconnect_attempt: int = 0
         self.last_inference_ms: float = 0.0
+        self.is_snapshot_stream: bool = False
+        self.stream_kind: str = "live" if source == "webcam" else "file"
+        self._snapshot_etag: Optional[str] = None
+        self._snapshot_cached_frame: Optional[np.ndarray] = None
+        self._snapshot_last_fetch_s: float = 0.0
+        self._snapshot_poll_interval_s: float = 5.0
+        self._clip_first_frame_hash: Optional[str] = None
+        self._need_loop_reset_check: bool = False
         self.lock = threading.Lock()
 
         # Load camera ignore region if configured
@@ -78,16 +95,71 @@ class SessionState:
         if cam_data and cam_data.get("ignore_region"):
             ignore_region = cam_data["ignore_region"]
 
-        if self.source in ("sample1", "sample2", "upload", "rtsp") and self.source_path:
+        if self.source in ("sample1", "sample2", "upload", "rtsp", "stream") and self.source_path:
             self._init_capture(ignore_region)
+
+    def _is_live_stream(self) -> bool:
+        return self.source in ("rtsp", "stream")
+
+    @staticmethod
+    def _fingerprint_frame(frame: np.ndarray) -> str:
+        small = cv2.resize(frame, (32, 18), interpolation=cv2.INTER_AREA)
+        return hashlib.sha256(small.tobytes()).hexdigest()
+
+    def _fetch_snapshot_frame(self):
+        if not self.source_path:
+            return False, None
+        now = time.monotonic()
+        poll_interval = getattr(self, "_snapshot_poll_interval_s", 5.0)
+        cached = getattr(self, "_snapshot_cached_frame", None)
+        last_fetch = getattr(self, "_snapshot_last_fetch_s", 0.0)
+        if cached is not None and (now - last_fetch) < poll_interval:
+            return True, cached.copy()
+
+        headers: Dict[str, str] = {}
+        etag = getattr(self, "_snapshot_etag", None)
+        if etag:
+            headers["If-None-Match"] = etag
+
+        timeout_s = float(os.environ.get("STREAM_SNAPSHOT_TIMEOUT_S", "8.0"))
+        try:
+            with open_safe_url(self.source_path, timeout=timeout_s, headers=headers) as resp:
+                raw = resp.read()
+                resp_headers = getattr(resp, "headers", None)
+                if resp_headers is not None:
+                    new_etag = resp_headers.get("ETag")
+                    if new_etag:
+                        self._snapshot_etag = new_etag
+        except urllib.error.HTTPError as exc:
+            if exc.code == 304 and cached is not None:
+                self._snapshot_last_fetch_s = now
+                return True, cached.copy()
+            raise
+
+        arr = np.frombuffer(raw, dtype=np.uint8)
+        frame = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+        if frame is None:
+            return False, None
+        self._snapshot_cached_frame = frame
+        self._snapshot_last_fetch_s = now
+        return True, frame.copy()
 
     def _init_capture(self, ignore_region: Optional[List[List[float]]] = None):
         if not self.source_path:
             raise FileNotFoundError("Video source path is empty")
-        if self.source != "rtsp" and not os.path.exists(self.source_path):
+        if not self._is_live_stream() and not os.path.exists(self.source_path):
             raise FileNotFoundError(f"Video file not found at: {self.source_path}")
 
-        if self.source == "rtsp":
+        if self.source == "stream" and is_snapshot_url(self.source_path):
+            self.is_snapshot_stream = True
+            self.stream_kind = "snapshot"
+            self._snapshot_poll_interval_s = get_snapshot_poll_interval_s(self.source_path)
+            ok, _frame = self._fetch_snapshot_frame()
+            if not ok:
+                raise RuntimeError(f"Could not fetch live camera snapshot: {self.source_path}")
+            self.fps = max(0.01, 1.0 / self._snapshot_poll_interval_s)
+            self.total_frames = None
+        elif self._is_live_stream():
             self.cap = cv2.VideoCapture(self.source_path, cv2.CAP_FFMPEG)
             open_timeout_ms = int(os.environ.get("RTSP_OPEN_TIMEOUT_MS", "10000"))
             read_timeout_ms = int(os.environ.get("RTSP_READ_TIMEOUT_MS", "10000"))
@@ -95,15 +167,26 @@ class SessionState:
                 self.cap.set(cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, open_timeout_ms)
             if hasattr(cv2, "CAP_PROP_READ_TIMEOUT_MSEC"):
                 self.cap.set(cv2.CAP_PROP_READ_TIMEOUT_MSEC, read_timeout_ms)
+            if not self.cap.isOpened():
+                raise RuntimeError(f"Could not open live stream: {self.source_path}")
+            raw_fps = self.cap.get(cv2.CAP_PROP_FPS)
+            self.fps = resolve_fps(raw_fps)
+            self.total_frames = None
+            frame_count = int(self.cap.get(cv2.CAP_PROP_FRAME_COUNT))
+            path_lower = self.source_path.lower().split("?")[0]
+            if frame_count > 0 or path_lower.endswith((".mp4", ".mov", ".avi", ".mkv")):
+                self.stream_kind = "looping_clip"
+            else:
+                self.stream_kind = "live"
         else:
             self.cap = cv2.VideoCapture(self.source_path)
-        if not self.cap.isOpened():
-            raise RuntimeError(f"Could not open video file: {self.source_path}")
-
-        raw_fps = self.cap.get(cv2.CAP_PROP_FPS)
-        self.fps = resolve_fps(raw_fps)
-        total = int(self.cap.get(cv2.CAP_PROP_FRAME_COUNT))
-        self.total_frames = total if total > 0 else None
+            if not self.cap.isOpened():
+                raise RuntimeError(f"Could not open video file: {self.source_path}")
+            raw_fps = self.cap.get(cv2.CAP_PROP_FPS)
+            self.fps = resolve_fps(raw_fps)
+            total = int(self.cap.get(cv2.CAP_PROP_FRAME_COUNT))
+            self.total_frames = total if total > 0 else None
+            self.stream_kind = "file"
 
         self.processor = FrameProcessor(
             settings=self.settings,
@@ -112,8 +195,9 @@ class SessionState:
             camera_id=self.camera_id,
             session_id=self.session_id,
             ignore_region=ignore_region,
+            stream_kind=self.stream_kind,
         )
-        if self.source == "rtsp":
+        if self._is_live_stream():
             self.health_state = "connected"
             self.status = "running"
             self.reconnect_attempt = 0
@@ -124,7 +208,7 @@ class SessionState:
         return base + jitter
 
     def reconnect_rtsp(self) -> bool:
-        if self.source != "rtsp" or not self.source_path:
+        if not self._is_live_stream() or not self.source_path:
             return False
         self.reconnect_attempt += 1
         self.health_state = "reconnecting" if self.reconnect_attempt < 5 else "offline"
@@ -133,20 +217,30 @@ class SessionState:
         if self.is_stopped:
             return False
         try:
-            if self.cap is not None:
-                self.cap.release()
-            self.cap = cv2.VideoCapture(self.source_path, cv2.CAP_FFMPEG)
-            if hasattr(cv2, "CAP_PROP_OPEN_TIMEOUT_MSEC"):
-                self.cap.set(cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, int(os.environ.get("RTSP_OPEN_TIMEOUT_MS", "10000")))
-            if hasattr(cv2, "CAP_PROP_READ_TIMEOUT_MSEC"):
-                self.cap.set(cv2.CAP_PROP_READ_TIMEOUT_MSEC, int(os.environ.get("RTSP_READ_TIMEOUT_MS", "10000")))
-            if self.cap.isOpened():
-                self.health_state = "connected"
-                self.status = "running"
-                self.reconnect_attempt = 0
-                return True
+            if getattr(self, "is_snapshot_stream", False):
+                ok, _frame = self._fetch_snapshot_frame()
+                if ok:
+                    self.health_state = "connected"
+                    self.status = "running"
+                    self.reconnect_attempt = 0
+                    return True
+            else:
+                if self.cap is not None:
+                    self.cap.release()
+                self.cap = cv2.VideoCapture(self.source_path, cv2.CAP_FFMPEG)
+                if hasattr(cv2, "CAP_PROP_OPEN_TIMEOUT_MSEC"):
+                    self.cap.set(cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, int(os.environ.get("RTSP_OPEN_TIMEOUT_MS", "10000")))
+                if hasattr(cv2, "CAP_PROP_READ_TIMEOUT_MSEC"):
+                    self.cap.set(cv2.CAP_PROP_READ_TIMEOUT_MSEC, int(os.environ.get("RTSP_READ_TIMEOUT_MS", "10000")))
+                if self.cap.isOpened():
+                    self.health_state = "connected"
+                    self.status = "running"
+                    self.reconnect_attempt = 0
+                    if getattr(self, "stream_kind", "") == "looping_clip":
+                        self._need_loop_reset_check = True
+                    return True
         except Exception as e:
-            logger.warning("RTSP reconnect failed for session %s: %s", self.session_id, e)
+            logger.warning("Live stream reconnect failed for session %s: %s", self.session_id, e)
         self.health_state = "offline"
         self.status = "offline"
         return False
@@ -169,17 +263,50 @@ class SessionState:
 
     def read_frame(self):
         with self.lock:
-            if self.is_stopped or self.cap is None or not self.cap.isOpened():
-                if self.source == "rtsp" and not self.is_stopped:
+            if self.is_stopped:
+                return False, None
+            if getattr(self, "is_snapshot_stream", False):
+                try:
+                    ok, frame = self._fetch_snapshot_frame()
+                    if ok:
+                        self.health_state = "connected"
+                        self.status = "running"
+                        self.reconnect_attempt = 0
+                        return True, frame
+                except Exception as e:
+                    logger.warning("Snapshot fetch failed for session %s: %s", self.session_id, e)
+                self.health_state = "reconnecting"
+                self.status = "reconnecting"
+                if self.reconnect_rtsp():
+                    try:
+                        return self._fetch_snapshot_frame()
+                    except Exception:
+                        pass
+                return False, None
+
+            if self.cap is None or not self.cap.isOpened():
+                if self._is_live_stream() and not self.is_stopped:
                     self.reconnect_rtsp()
                 return False, None
             try:
                 ret, frame = self.cap.read()
-                if not ret and self.source == "rtsp":
+                if not ret and self._is_live_stream():
                     self.health_state = "reconnecting"
                     self.status = "reconnecting"
                     if self.reconnect_rtsp():
                         ret, frame = self.cap.read()
+                if ret and frame is not None and getattr(self, "stream_kind", "") == "looping_clip":
+                    frame_hash = self._fingerprint_frame(frame)
+                    prev_hash = getattr(self, "_clip_first_frame_hash", None)
+                    if prev_hash is None:
+                        self._clip_first_frame_hash = frame_hash
+                    elif getattr(self, "_need_loop_reset_check", False):
+                        self._need_loop_reset_check = False
+                        is_identical = frame_hash == prev_hash
+                        self._clip_first_frame_hash = frame_hash
+                        proc = getattr(self, "processor", None)
+                        if proc is not None and hasattr(proc, "reset_loop_state"):
+                            proc.reset_loop_state(is_identical_loop=is_identical)
                 return ret, frame
             except Exception as e:
                 logger.warning(f"Error reading frame for session {self.session_id}: {e}")

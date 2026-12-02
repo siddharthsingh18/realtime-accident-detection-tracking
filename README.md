@@ -481,6 +481,7 @@ python scripts/generate_sample_dossier.py
 5. **Coordinate Reference System**: Spatial coordinates use standard WGS-84 (`EPSG:4326`) latitude/longitude mapped to Web Mercator (`EPSG:3857`). Highly specialized local state plane projections require re-projection to standard lat/lng before ingestion.
 6. **Experimental Alerting Protocol**: The OASIS CAP 1.2 XML export format is experimental and has not been certified or validated against real municipal Computer-Aided Dispatch (CAD) or 911/112 public safety answering points.
 7. **Human Verification Requirement**: Dossiers compile automated computer-vision detections and physical kinematics, but legally require human operator review before official submission.
+8. **Public Road CCTV Usage Terms & Rate Limits**: Optional public camera imports use **TfL JamCams** (*Powered by TfL Open Data*, subject to [TfL Transport Data Service Terms](https://tfl.gov.uk/corporate/terms-and-conditions/transport-data-service)) and **Caltrans CWWP2** ([documentation & terms](https://cwwp2.dot.ca.gov/documentation/cctv/cctv.htm)). Respect each provider's refresh interval (default snapshot polling is capped at 60 s for DOT feeds; do not poll faster than the provider's documented cadence), and set `ALLOW_PRIVATE_STREAM_HOSTS=true` only when connecting authorized RFC1918 LAN RTSP cameras.
 
 ## Presentation Generation Brief
 

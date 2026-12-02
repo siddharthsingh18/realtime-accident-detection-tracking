@@ -179,6 +179,19 @@ class VehicleTracker:
         self.active_tracks: Dict[int, TrackedVehicle] = {}
         self.last_update_timestamp_s: Optional[float] = None
 
+    def reset(self):
+        """Clear track histories and Ultralytics tracker state (e.g., on looping clip restart)."""
+        self.active_tracks.clear()
+        self.last_update_timestamp_s = None
+        predictor = getattr(self.model, "predictor", None)
+        if predictor is not None and hasattr(predictor, "trackers"):
+            try:
+                for trk in predictor.trackers:
+                    if hasattr(trk, "reset"):
+                        trk.reset()
+            except Exception:
+                pass
+
     def update(
         self,
         frame: np.ndarray,

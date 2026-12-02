@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { useSessionStore } from "../store/useSessionStore";
 import { useShallow } from "zustand/react/shallow";
 import { api } from "../api/client";
+import { CameraItem } from "../api/types";
 import { StreamWebSocket } from "../api/websocket";
 import { ClientFrameRingBuffer } from "../utils/frameBuffer";
 import { perfMonitor } from "../utils/perfMonitor";
@@ -44,6 +45,7 @@ import {
   Bike,
   Gauge,
   Zap,
+  Radio,
 } from "lucide-react";
 
 // Helper for track direction arrow icon
@@ -134,7 +136,9 @@ export const FocusView: React.FC = () => {
     setSessionId,
     setTelemetry,
     setError,
+    setSource,
     setActiveCameraId,
+    addToast,
     toggleOverlay,
     showZoneBoxes,
     showVehicleBoxes,
@@ -154,7 +158,9 @@ export const FocusView: React.FC = () => {
       setSessionId: s.setSessionId,
       setTelemetry: s.setTelemetry,
       setError: s.setError,
+      setSource: s.setSource,
       setActiveCameraId: s.setActiveCameraId,
+      addToast: s.addToast,
       toggleOverlay: s.toggleOverlay,
       showZoneBoxes: s.showZoneBoxes,
       showVehicleBoxes: s.showVehicleBoxes,
@@ -168,6 +174,11 @@ export const FocusView: React.FC = () => {
   const [latestFrame, setLatestFrame] = useState<Blob | null>(null);
   const [hoverTarget, setHoverTarget] = useState<any>(null);
   const [cameraProfileSaved, setCameraProfileSaved] = useState(false);
+  const [cameraMeta, setCameraMeta] = useState<CameraItem | null>(null);
+  const [isCalibrated, setIsCalibrated] = useState<boolean | null>(null);
+  const [sessionStreamKind, setSessionStreamKind] = useState<
+    "file" | "live" | "looping_clip" | "snapshot" | null
+  >(null);
 
   // Speed and Latency rolling histories for sparklines
   const [speedHistory, setSpeedHistory] = useState<number[]>([42, 45, 48, 50, 47, 52, 49, 53, 56, 54]);
@@ -188,7 +199,40 @@ export const FocusView: React.FC = () => {
 
   useEffect(() => {
     setActiveCameraId(cameraId);
-  }, [cameraId, setActiveCameraId]);
+    setSessionStreamKind(null);
+    let cancelled = false;
+    api
+      .getCamera(cameraId)
+      .then((cam) => {
+        if (cancelled) return;
+        setCameraMeta(cam);
+        const lower = (cam.source || "").toLowerCase();
+        if (
+          lower.startsWith("rtsp://") ||
+          lower.startsWith("rtsps://") ||
+          lower.startsWith("http://") ||
+          lower.startsWith("https://")
+        ) {
+          setSource("stream");
+        } else if (cam.source === "sample1" || cam.source === "sample2" || cam.source === "webcam") {
+          setSource(cam.source);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setCameraMeta(null);
+      });
+    api
+      .getCameraCalibration(cameraId)
+      .then((cal) => {
+        if (!cancelled) setIsCalibrated(Boolean(cal));
+      })
+      .catch(() => {
+        if (!cancelled) setIsCalibrated(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [cameraId, setActiveCameraId, setSource]);
 
   // Track container sizing
   useEffect(() => {
@@ -247,6 +291,9 @@ export const FocusView: React.FC = () => {
       setError(null);
       const res = await api.createSession(source as any, settings, uploadedFile || undefined, cameraId);
       setSessionId(res.session_id);
+      if (res.stream_kind) {
+        setSessionStreamKind(res.stream_kind);
+      }
 
       const streamWs = new StreamWebSocket(res.session_id, {
         onTelemetry: (msg) => {
@@ -286,10 +333,19 @@ export const FocusView: React.FC = () => {
       wsRef.current = streamWs;
       streamWs.connect();
     } catch (err: any) {
-      setError(err.message || "Failed to start session");
+      const msg = err?.message || "Failed to start session";
+      setError(msg);
+      if (err?.status === 409 || err?.status === 429) {
+        addToast({
+          type: "info",
+          title: "Session Capacity Reached",
+          message: msg,
+          cameraId,
+        });
+      }
       setStatus("idle");
     }
-  }, [source, settings, uploadedFile, cameraId, telemetry, setStatus, setError, setSessionId, setTelemetry, handleFrameArrived]);
+  }, [source, settings, uploadedFile, cameraId, telemetry, setStatus, setError, setSessionId, setTelemetry, handleFrameArrived, addToast]);
 
   // Mock session runner
   const startMockSession = useCallback(() => {
@@ -368,7 +424,14 @@ export const FocusView: React.FC = () => {
   const handleSaveProfile = async () => {
     try {
       await api.updateCamera(cameraId, {
-        settings_profile: settings,
+        name: cameraMeta?.name || cameraId,
+        source: cameraMeta?.source || source,
+        lat: cameraMeta?.lat ?? null,
+        lng: cameraMeta?.lng ?? null,
+        heading: cameraMeta?.heading ?? null,
+        notes: cameraMeta?.notes ?? "",
+        settings_profile: { ...(cameraMeta?.settings_profile || {}), ...settings },
+        ignore_region: cameraMeta?.ignore_region || [],
       });
       setCameraProfileSaved(true);
       setTimeout(() => setCameraProfileSaved(false), 3000);
@@ -378,6 +441,23 @@ export const FocusView: React.FC = () => {
   };
 
   const hasAccident = (telemetry?.confirmed_accidents ?? 0) > 0;
+  const effectiveCalibrated =
+    typeof telemetry?.is_calibrated === "boolean" ? telemetry.is_calibrated : isCalibrated;
+
+  const inferredStreamKind = useMemo(() => {
+    if (telemetry?.stream_kind && telemetry.stream_kind !== "file") return telemetry.stream_kind;
+    if (sessionStreamKind && sessionStreamKind !== "file") return sessionStreamKind;
+    if (source === "stream" && cameraMeta?.source) {
+      const cleanPath = cameraMeta.source.toLowerCase().split("?")[0];
+      if (/\.(jpg|jpeg|png|webp|bmp)$/.test(cleanPath)) return "snapshot";
+      if (/\.(mp4|mov|avi|mkv)$/.test(cleanPath)) return "looping_clip";
+      return "live";
+    }
+    return null;
+  }, [telemetry?.stream_kind, sessionStreamKind, source, cameraMeta?.source]);
+
+  const isSnapshotMode = inferredStreamKind === "snapshot";
+  const isLoopingClip = inferredStreamKind === "looping_clip";
 
   // Active tracks summary
   const tracks = useMemo(() => telemetry?.tracks || [], [telemetry?.tracks]);
@@ -394,11 +474,21 @@ export const FocusView: React.FC = () => {
             <Camera className="w-5 h-5" />
           </div>
           <div>
-            <div className="text-sm font-extrabold font-display uppercase tracking-wider flex items-center gap-2 text-slate-100">
-              <span>{cameraId} Focus Console</span>
+            <div className="text-sm font-extrabold font-display uppercase tracking-wider flex flex-wrap items-center gap-2 text-slate-100">
+              <span>{cameraMeta?.name || `${cameraId} Focus Console`}</span>
               {!cameraProfileSaved && (
                 <Badge variant="neutral" size="sm">
                   Untuned Defaults
+                </Badge>
+              )}
+              {isLoopingClip && (
+                <Badge variant="warning" size="sm">
+                  Looping clip, not live
+                </Badge>
+              )}
+              {isSnapshotMode && (
+                <Badge variant="warning" size="sm">
+                  Snapshot mode, low frame rate
                 </Badge>
               )}
             </div>
@@ -528,7 +618,7 @@ export const FocusView: React.FC = () => {
 
           {/* Active Error Banner */}
           {error && (
-            <div className="p-3 bg-rose-950/80 border border-rose-700 text-rose-200 text-xs rounded-xl flex items-center justify-between shadow-lg animate-fade-in">
+            <div role="alert" className="p-3 bg-rose-950/80 border border-rose-700 text-rose-200 text-xs rounded-xl flex items-center justify-between shadow-lg animate-fade-in">
               <div className="flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 text-rose-400 flex-shrink-0" />
                 <span>{error}</span>
@@ -539,6 +629,27 @@ export const FocusView: React.FC = () => {
               >
                 Dismiss
               </button>
+            </div>
+          )}
+
+          {/* Uncalibrated Camera Warning Banner */}
+          {effectiveCalibrated === false && (
+            <div
+              role="status"
+              className="p-3 bg-amber-950/75 border border-amber-600/70 text-amber-200 text-xs rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow"
+            >
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-400 flex-shrink-0" />
+                <span>
+                  This camera is not calibrated. Speed and kinematic alerts may be inaccurate.
+                </span>
+              </div>
+              <Link
+                to={`/cameras?camera=${encodeURIComponent(cameraId)}#calibration`}
+                className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/50 text-amber-200 font-semibold whitespace-nowrap text-center transition"
+              >
+                Calibrate Camera
+              </Link>
             </div>
           )}
 
@@ -556,6 +667,35 @@ export const FocusView: React.FC = () => {
           {source === "demos" && (
             <GlassCard className="p-3.5" glowColor="cyan">
               <DemoGallery />
+            </GlassCard>
+          )}
+          {source === "stream" && (
+            <GlassCard className="p-3.5" glowColor="cyan">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                <div className="space-y-1 min-w-0">
+                  <div className="flex items-center gap-2 font-bold text-cyan-300 uppercase tracking-wider font-display">
+                    <Radio className="w-4 h-4" />
+                    <span>Live Road CCTV Stream ({cameraMeta?.name || cameraId})</span>
+                  </div>
+                  <div className="font-mono text-[11px] text-slate-300 truncate">
+                    {cameraMeta?.source && /^(rtsp|rtsps|http|https):\/\//i.test(cameraMeta.source)
+                      ? cameraMeta.source
+                      : `Current source '${cameraMeta?.source || "sample1"}' is not a live URL. Set an RTSP/HLS/HTTP URL in Cameras first.`}
+                  </div>
+                  {typeof cameraMeta?.lat === "number" && typeof cameraMeta?.lng === "number" && (
+                    <div className="font-mono text-[10px] text-slate-400">
+                      GPS: {cameraMeta.lat.toFixed(5)}, {cameraMeta.lng.toFixed(5)}
+                      {typeof cameraMeta.heading === "number" ? ` • Heading ${cameraMeta.heading}°` : ""}
+                    </div>
+                  )}
+                </div>
+                <Link
+                  to="/cameras"
+                  className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-cyan-300 font-semibold whitespace-nowrap text-center transition"
+                >
+                  Configure Camera URL
+                </Link>
+              </div>
             </GlassCard>
           )}
         </div>
@@ -624,10 +764,15 @@ export const FocusView: React.FC = () => {
                 <div className="flex items-center justify-between text-xs font-mono text-slate-300">
                   <span className="flex items-center gap-1.5">
                     <Gauge className="w-3.5 h-3.5 text-emerald-400" />
-                    <span>Peak Velocity</span>
+                    <span>
+                      Peak Velocity
+                      {effectiveCalibrated === false && !isSnapshotMode ? " (approx)" : ""}
+                    </span>
                   </span>
                   <span className="text-emerald-400 font-bold tabular-nums">
-                    {Math.max(0, ...(tracks.map((t) => t.speed_px_s || 0))).toFixed(1)} px/s
+                    {isSnapshotMode
+                      ? "Suppressed (snapshot mode)"
+                      : `${effectiveCalibrated === false ? "~" : ""}${Math.max(0, ...(tracks.map((t) => t.speed_px_s || 0))).toFixed(1)} px/s`}
                   </span>
                 </div>
                 <SpeedSparkline data={speedHistory} maxVal={200} color="#10b981" />
@@ -702,10 +847,19 @@ export const FocusView: React.FC = () => {
                           <div className="flex items-center gap-2 text-right">
                             <div className="flex items-center gap-1">
                               {getDirectionIcon(headingDeg)}
-                              <span className="tabular-nums text-slate-200 font-bold">
-                                {trk.speed_px_s ? `${trk.speed_px_s.toFixed(0)}` : "0"}
-                              </span>
-                              <span className="text-[10px] text-slate-500">px/s</span>
+                              {isSnapshotMode ? (
+                                <span className="text-[10px] text-amber-300">snapshot</span>
+                              ) : (
+                                <>
+                                  <span className="tabular-nums text-slate-200 font-bold">
+                                    {effectiveCalibrated === false ? "~" : ""}
+                                    {trk.speed_px_s ? `${trk.speed_px_s.toFixed(0)}` : "0"}
+                                  </span>
+                                  <span className="text-[10px] text-slate-500">
+                                    px/s{effectiveCalibrated === false ? " (approx)" : ""}
+                                  </span>
+                                </>
+                              )}
                             </div>
                             {trk.suppressed && (
                               <Badge variant="warning" size="sm">

@@ -21,6 +21,7 @@ import {
   validateTileUrl,
 } from "../config/mapConfig";
 import { GlassCard } from "../components/ui/GlassCard";
+import { PublicCameraImportModal } from "../components/PublicCameraImportModal";
 
 import {
   MapPin,
@@ -33,6 +34,7 @@ import {
   Compass,
   Settings2,
   X,
+  Globe,
 } from "lucide-react";
 
 type TimeRangeFilter = "1h" | "24h" | "7d";
@@ -71,6 +73,7 @@ export const MapView: React.FC = () => {
   const [draftAttribution, setDraftAttribution] = useState(mapSettings.customAttribution);
   const [rememberCustomOnDevice, setRememberCustomOnDevice] = useState(false);
   const [settingsError, setSettingsError] = useState<string | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
 
   // Store subscriptions
   const {
@@ -440,7 +443,7 @@ export const MapView: React.FC = () => {
                 }">${hasIncident ? "ALERT" : isRunning ? "LIVE" : "IDLE"}</span>
               </div>
               <div class="space-y-1 font-mono text-[11px] text-slate-400 mb-3">
-                <div>Source: <span class="text-slate-300">${cam.source}</span></div>
+                <div>Source: <span class="text-slate-300 max-w-[160px] inline-block truncate align-bottom">${cam.source}</span></div>
                 <div>Coords: <span class="text-slate-300">${lat.toFixed(4)}, ${lng.toFixed(4)}</span></div>
                 ${typeof cam.heading === "number" ? `<div>Heading: <span class="text-slate-300">${cam.heading}°</span></div>` : ""}
                 ${tel ? `<div>FPS: <span class="text-emerald-400 font-bold">${tel.fps.toFixed(1)}</span></div>` : ""}
@@ -732,6 +735,16 @@ export const MapView: React.FC = () => {
               <span>Fit Bounds</span>
             </button>
 
+            {/* Import Live Road Cams Button */}
+            <button
+              onClick={() => setImportOpen(true)}
+              className="px-2.5 py-1.5 rounded-xl bg-cyan-950/80 hover:bg-cyan-900 text-cyan-200 border border-cyan-500/60 text-xs font-mono font-semibold flex items-center gap-1.5 transition shadow-[0_0_10px_rgba(6,182,212,0.2)]"
+              title="Import real public road CCTV feeds (TfL JamCams / Caltrans)"
+            >
+              <Globe className="w-3.5 h-3.5" />
+              <span>Import Road Cams</span>
+            </button>
+
             <button
               onClick={openTileSettings}
               className="px-2.5 py-1.5 rounded-xl bg-slate-900/80 hover:bg-slate-800 text-slate-300 border border-slate-700 text-xs font-mono flex items-center gap-1.5 transition"
@@ -842,14 +855,53 @@ export const MapView: React.FC = () => {
 
             {selectedEntity.type === "camera" ? (
               <div className="space-y-2 text-[11px] text-slate-400">
-                <div className="flex justify-between">
-                  <span>Source:</span>
-                  <span className="text-slate-200">{selectedEntity.data.source}</span>
+                {typeof selectedEntity.data.settings_profile?.snapshot_url === "string" && (
+                  <img
+                    src={selectedEntity.data.settings_profile.snapshot_url}
+                    alt={`${selectedEntity.data.name} live road snapshot`}
+                    className="w-full h-32 object-cover rounded-lg border border-slate-800 bg-slate-900"
+                  />
+                )}
+                <div className="flex justify-between gap-2">
+                  <span className="shrink-0">Source:</span>
+                  <span className="text-slate-200 truncate" title={selectedEntity.data.source}>
+                    {selectedEntity.data.source}
+                  </span>
                 </div>
                 <div className="flex justify-between">
-                  <span>Coordinates:</span>
+                  <span>Coords:</span>
                   <span className="text-slate-200">{selectedEntity.data.lat?.toFixed(4)}, {selectedEntity.data.lng?.toFixed(4)}</span>
                 </div>
+                {(selectedEntity.data.settings_profile?.provider === "tfl_jamcams" ||
+                  String(selectedEntity.data.id || "").startsWith("tfl_")) && (
+                  <div className="text-[10px] text-slate-400 pt-1">
+                    Powered by TfL Open Data (
+                    <a
+                      href="https://tfl.gov.uk/corporate/terms-and-conditions/transport-data-service"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-cyan-400 underline hover:text-cyan-300"
+                    >
+                      Terms
+                    </a>
+                    )
+                  </div>
+                )}
+                {(selectedEntity.data.settings_profile?.provider === "caltrans" ||
+                  String(selectedEntity.data.id || "").startsWith("caltrans_")) && (
+                  <div className="text-[10px] text-slate-400 pt-1">
+                    Data provided by Caltrans CWWP2 (
+                    <a
+                      href="https://cwwp2.dot.ca.gov/documentation/cctv/cctv.htm"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-cyan-400 underline hover:text-cyan-300"
+                    >
+                      Terms
+                    </a>
+                    )
+                  </div>
+                )}
                 <button
                   onClick={() => navigate(`/camera/${selectedEntity.data.id}`)}
                   className="w-full mt-2 py-1.5 px-3 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-slate-950 font-bold font-sans text-xs transition shadow-md"
@@ -1007,6 +1059,20 @@ export const MapView: React.FC = () => {
           </section>
         </div>
       )}
+      <PublicCameraImportModal
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        onImported={async (imported) => {
+          await loadData();
+          const map = mapInstanceRef.current;
+          const coords = imported
+            .filter((c) => typeof c.lat === "number" && typeof c.lng === "number")
+            .map((c) => [c.lat!, c.lng!] as [number, number]);
+          if (map && coords.length > 0) {
+            map.fitBounds(L.latLngBounds(coords), { padding: [60, 60], maxZoom: 15 });
+          }
+        }}
+      />
     </div>
   );
 };

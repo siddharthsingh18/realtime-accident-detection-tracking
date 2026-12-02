@@ -1,9 +1,11 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
+import { useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
-import { CameraItem } from "../api/types";
+import { CameraCalibrationData, CameraItem } from "../api/types";
 import { useSessionStore } from "../store/useSessionStore";
 import { GlassCard } from "../components/ui/GlassCard";
 import { CameraLocationPicker } from "../components/CameraLocationPicker";
+import { PublicCameraImportModal } from "../components/PublicCameraImportModal";
 import { Button, SkeletonRow, EmptyState } from "../components/ui";
 import {
   Camera,
@@ -16,6 +18,10 @@ import {
   Crosshair,
   CheckCircle2,
   RotateCcw,
+  Plus,
+  Globe,
+  Save,
+  Radio,
 } from "lucide-react";
 
 const CANVAS_WIDTH = 640;
@@ -26,6 +32,8 @@ const HIT_RADIUS = 12;
 type EditorMode = "ignore" | "detection";
 
 export const CamerasView: React.FC = () => {
+  const [searchParams] = useSearchParams();
+  const requestedCameraId = searchParams.get("camera");
   const [cameras, setCameras] = useState<CameraItem[]>([]);
   const [selectedCam, setSelectedCam] = useState<CameraItem | null>(null);
   const [loading, setLoading] = useState(true);
@@ -43,6 +51,31 @@ export const CamerasView: React.FC = () => {
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [mode, setMode] = useState<EditorMode>("ignore");
   const [saveStatus, setSaveStatus] = useState<string | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
+
+  // Add camera form state
+  const [newCamId, setNewCamId] = useState("");
+  const [newCamName, setNewCamName] = useState("");
+  const [newCamSource, setNewCamSource] = useState("");
+  const [newCamLat, setNewCamLat] = useState("");
+  const [newCamLng, setNewCamLng] = useState("");
+  const [newCamHeading, setNewCamHeading] = useState("");
+  const [newCamNotes, setNewCamNotes] = useState("");
+  const [createError, setCreateError] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+
+  // Selected camera stream/name edit state
+  const [editName, setEditName] = useState("");
+  const [editSource, setEditSource] = useState("");
+  const [editNotes, setEditNotes] = useState("");
+  const [metaSaving, setMetaSaving] = useState(false);
+  const [metaError, setMetaError] = useState<string | null>(null);
+  const [calibration, setCalibration] = useState<CameraCalibrationData | null>(null);
+  const [calibImageJson, setCalibImageJson] = useState("[[200, 400], [1080, 400], [1200, 700], [80, 700]]");
+  const [calibGroundJson, setCalibGroundJson] = useState("[[0, 0], [12, 0], [12, 20], [0, 20]]");
+  const [calibError, setCalibError] = useState<string | null>(null);
+  const [calibSaving, setCalibSaving] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const cameraTelemetry = useSessionStore((s) => s.cameraTelemetry);
@@ -73,28 +106,90 @@ export const CamerasView: React.FC = () => {
     });
   }, []);
 
+  const syncSelectedEditor = useCallback(
+    (cam: CameraItem | null) => {
+      if (!cam) return;
+      setEditName(cam.name);
+      setEditSource(cam.source);
+      setEditNotes(cam.notes || "");
+      setMetaError(null);
+    },
+    []
+  );
+
   const fetchCameras = useCallback(async () => {
     setLoading(true);
     try {
       const data = await api.getCameras();
       setCameras(data);
       if (data.length > 0 && !selectedCam) {
-        setSelectedCam(data[0]);
-        setPoints(parseIncomingPoints(data[0].ignore_region as any || []));
+        const initialCam =
+          (requestedCameraId && data.find((c) => c.id === requestedCameraId)) || data[0];
+        setSelectedCam(initialCam);
+        syncSelectedEditor(initialCam);
+        setPoints(parseIncomingPoints((initialCam.ignore_region as any) || []));
       }
     } catch (e) {
       console.warn("Could not load cameras:", e);
     } finally {
       setLoading(false);
     }
-  }, [selectedCam, parseIncomingPoints]);
+  }, [selectedCam, requestedCameraId, parseIncomingPoints, syncSelectedEditor]);
 
   useEffect(() => {
     fetchCameras();
   }, [fetchCameras]);
 
+  useEffect(() => {
+    if (!selectedCam) {
+      setCalibration(null);
+      return;
+    }
+    let cancelled = false;
+    api
+      .getCameraCalibration(selectedCam.id)
+      .then((cal) => {
+        if (cancelled) return;
+        setCalibration(cal);
+        if (cal) {
+          setCalibImageJson(JSON.stringify(cal.image_points));
+          setCalibGroundJson(JSON.stringify(cal.ground_points));
+        }
+        setCalibError(null);
+      })
+      .catch(() => {
+        if (!cancelled) setCalibration(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedCam]);
+
+  const handleSaveCalibration = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedCam) return;
+    setCalibSaving(true);
+    setCalibError(null);
+    try {
+      const imagePoints = JSON.parse(calibImageJson);
+      const groundPoints = JSON.parse(calibGroundJson);
+      const saved = await api.setCameraCalibration(selectedCam.id, {
+        image_points: imagePoints,
+        ground_points: groundPoints,
+      });
+      setCalibration(saved);
+      setSaveStatus(`Saved homography calibration for ${selectedCam.name}`);
+      setTimeout(() => setSaveStatus(null), 3000);
+    } catch (err: any) {
+      setCalibError(err?.message || "Invalid calibration points (need 4 [x, y] pairs).");
+    } finally {
+      setCalibSaving(false);
+    }
+  };
+
   const handleSelectCamera = (cam: CameraItem) => {
     setSelectedCam(cam);
+    syncSelectedEditor(cam);
     const parsed = parseIncomingPoints(cam.ignore_region as any || []);
     setPoints(parsed);
     setUndoStack([]);
@@ -103,6 +198,104 @@ export const CamerasView: React.FC = () => {
     setSelectedIndex(null);
     setHoverIndex(null);
     setSaveStatus(null);
+  };
+
+  const handleCreateCamera = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const id = newCamId.trim().replace(/\s+/g, "_");
+    const name = newCamName.trim();
+    const source = newCamSource.trim();
+    if (!id || !name || !source) {
+      setCreateError("Camera ID, name, and live stream URL or source are required.");
+      return;
+    }
+    const lat = newCamLat.trim() === "" ? null : Number(newCamLat);
+    const lng = newCamLng.trim() === "" ? null : Number(newCamLng);
+    const heading = newCamHeading.trim() === "" ? null : Number(newCamHeading);
+    if ((lat !== null && Number.isNaN(lat)) || (lng !== null && Number.isNaN(lng)) || (heading !== null && Number.isNaN(heading))) {
+      setCreateError("Latitude, longitude, and heading must be valid numbers.");
+      return;
+    }
+    setCreating(true);
+    setCreateError(null);
+    try {
+      const created = await api.updateCamera(id, {
+        name,
+        source,
+        lat,
+        lng,
+        heading,
+        notes: newCamNotes.trim(),
+        settings_profile: {},
+        ignore_region: [],
+      });
+      setCameras((prev) => {
+        const exists = prev.some((c) => c.id === created.id);
+        return exists ? prev.map((c) => (c.id === created.id ? created : c)) : [...prev, created];
+      });
+      handleSelectCamera(created);
+      setCreateOpen(false);
+      setNewCamId("");
+      setNewCamName("");
+      setNewCamSource("");
+      setNewCamLat("");
+      setNewCamLng("");
+      setNewCamHeading("");
+      setNewCamNotes("");
+      setSaveStatus(`Registered camera ${created.name}`);
+      setTimeout(() => setSaveStatus(null), 3000);
+    } catch (err: any) {
+      setCreateError(err?.message || "Failed to register camera.");
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const handleSaveMetadata = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedCam) return;
+    if (!editName.trim() || !editSource.trim()) {
+      setMetaError("Camera name and source URL are required.");
+      return;
+    }
+    setMetaSaving(true);
+    setMetaError(null);
+    try {
+      const updated = await api.updateCamera(selectedCam.id, {
+        name: editName.trim(),
+        source: editSource.trim(),
+        lat: selectedCam.lat ?? null,
+        lng: selectedCam.lng ?? null,
+        heading: selectedCam.heading ?? null,
+        notes: editNotes.trim(),
+        settings_profile: selectedCam.settings_profile,
+        ignore_region: selectedCam.ignore_region,
+      });
+      setSelectedCam(updated);
+      setCameras((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+      setSaveStatus("Updated camera stream & metadata!");
+      setTimeout(() => setSaveStatus(null), 3000);
+    } catch (err: any) {
+      setMetaError(err?.message || "Failed to update camera.");
+    } finally {
+      setMetaSaving(false);
+    }
+  };
+
+  const handleDeleteCamera = async () => {
+    if (!selectedCam) return;
+    if (!window.confirm(`Remove camera '${selectedCam.name}' (${selectedCam.id})?`)) return;
+    try {
+      await api.deleteCamera(selectedCam.id);
+      const remaining = cameras.filter((c) => c.id !== selectedCam.id);
+      setCameras(remaining);
+      const next = remaining[0] || null;
+      setSelectedCam(next);
+      syncSelectedEditor(next);
+      setPoints(next ? parseIncomingPoints((next.ignore_region as any) || []) : []);
+    } catch (err: any) {
+      setMetaError(err?.message || "Failed to delete camera.");
+    }
   };
 
   const handleSaveLocation = async (lat: number | null, lng: number | null, heading: number | null) => {
@@ -432,7 +625,7 @@ export const CamerasView: React.FC = () => {
   return (
     <div className="space-y-6 relative">
       {/* Header */}
-      <GlassCard className="p-4 flex items-center justify-between" glowColor="cyan">
+      <GlassCard className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3" glowColor="cyan">
         <div>
           <div className="flex items-center gap-2">
             <Camera className="w-5 h-5 text-cyan-400" />
@@ -441,10 +634,111 @@ export const CamerasView: React.FC = () => {
             </h2>
           </div>
           <p className="text-[11px] text-slate-400 mt-0.5 font-sans">
-            Draw, edit, and drag polygon vertices on frame canvas. Coordinates are normalized to survive resolution changes.
+            Register live RTSP/HLS/HTTP road CCTV streams, assign GPS coordinates, or draw normalized ROI masks.
           </p>
         </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => setImportOpen(true)}
+          >
+            <Globe className="w-3.5 h-3.5" />
+            <span>Import Road Cams</span>
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={() => setCreateOpen((prev) => !prev)}
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Add Live Camera</span>
+          </Button>
+        </div>
       </GlassCard>
+
+      {createOpen && (
+        <GlassCard className="p-4 space-y-3" glowColor="cyan">
+          <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-cyan-300 font-display">
+              <Radio className="w-4 h-4" />
+              <span>Register New Road CCTV Stream</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCreateOpen(false)}
+              className="text-xs text-slate-400 hover:text-white"
+            >
+              Close
+            </button>
+          </div>
+          <form onSubmit={handleCreateCamera} className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+            <input
+              type="text"
+              value={newCamId}
+              onChange={(e) => setNewCamId(e.target.value)}
+              placeholder="Camera ID (e.g. road_cam_05)"
+              className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 placeholder:text-slate-500 font-mono"
+            />
+            <input
+              type="text"
+              value={newCamName}
+              onChange={(e) => setNewCamName(e.target.value)}
+              placeholder="Name (e.g. NH-48 Flyover North)"
+              className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 placeholder:text-slate-500"
+            />
+            <input
+              type="text"
+              value={newCamSource}
+              onChange={(e) => setNewCamSource(e.target.value)}
+              placeholder="rtsp://, https://...m3u8, .mp4, or .jpg"
+              className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 placeholder:text-slate-500 font-mono"
+            />
+            <input
+              type="text"
+              value={newCamLat}
+              onChange={(e) => setNewCamLat(e.target.value)}
+              placeholder="Latitude (optional, e.g. 51.5096)"
+              className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 placeholder:text-slate-500 font-mono"
+            />
+            <input
+              type="text"
+              value={newCamLng}
+              onChange={(e) => setNewCamLng(e.target.value)}
+              placeholder="Longitude (optional, e.g. -0.1348)"
+              className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 placeholder:text-slate-500 font-mono"
+            />
+            <input
+              type="text"
+              value={newCamHeading}
+              onChange={(e) => setNewCamHeading(e.target.value)}
+              placeholder="Heading 0-360° (optional)"
+              className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 placeholder:text-slate-500 font-mono"
+            />
+            <input
+              type="text"
+              value={newCamNotes}
+              onChange={(e) => setNewCamNotes(e.target.value)}
+              placeholder="Location notes (optional)"
+              className="md:col-span-2 px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-100 placeholder:text-slate-500"
+            />
+            <div className="flex items-center justify-end gap-2">
+              <Button type="button" variant="secondary" size="sm" onClick={() => setCreateOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" variant="primary" size="sm" disabled={creating}>
+                <Save className="w-3.5 h-3.5" />
+                <span>{creating ? "Saving..." : "Save Camera"}</span>
+              </Button>
+            </div>
+            {createError && (
+              <div className="md:col-span-3 p-2 rounded-lg bg-rose-950/80 border border-rose-700 text-rose-200 font-mono text-[11px]">
+                {createError}
+              </div>
+            )}
+          </form>
+        </GlassCard>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
         {/* Left: Camera List */}
@@ -484,19 +778,19 @@ export const CamerasView: React.FC = () => {
                     : "bg-surface/60 border-[var(--border-subtle)] hover:border-slate-700 hover:bg-slate-850"
                 }`}
               >
-                <div className="space-y-1">
+                <div className="space-y-1 min-w-0 flex-1 pr-2">
                   <div className="flex items-center gap-2">
                     <span
-                      className={`w-2 h-2 rounded-full ${
+                      className={`w-2 h-2 rounded-full shrink-0 ${
                         isAlert ? "bg-red-500 animate-ping" : "bg-emerald-400"
                       }`}
                     />
-                    <span className="text-xs font-bold text-slate-100">{cam.name}</span>
+                    <span className="text-xs font-bold text-slate-100 truncate">{cam.name}</span>
                   </div>
-                  <div className="text-[11px] text-slate-400 font-mono">
+                  <div className="text-[11px] text-slate-400 font-mono truncate" title={cam.source}>
                     ID: {cam.id} • Source: {cam.source}
                   </div>
-                  {cam.notes && <p className="text-[11px] text-slate-500 font-sans">{cam.notes}</p>}
+                  {cam.notes && <p className="text-[11px] text-slate-500 font-sans truncate">{cam.notes}</p>}
                 </div>
 
                 <div className="flex flex-col items-end gap-1">
@@ -745,10 +1039,66 @@ export const CamerasView: React.FC = () => {
             )}
           </GlassCard>
 
-          {/* Stationary CCTV Placement & Heading Map */}
+          {/* Stationary CCTV Stream Config, Placement & Heading Map */}
           {selectedCam && (
-            <GlassCard className="p-4 space-y-3" glowColor="cyan">
-              <div className="flex items-center justify-between">
+            <GlassCard className="p-4 space-y-4" glowColor="cyan">
+              <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200 flex items-center gap-1.5 font-display">
+                  <Radio className="w-4 h-4 text-cyan-400" />
+                  <span>Stream Source & Metadata ({selectedCam.id})</span>
+                </h3>
+                <button
+                  type="button"
+                  onClick={handleDeleteCamera}
+                  className="text-[11px] font-mono text-rose-400 hover:text-rose-300 flex items-center gap-1"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Delete Camera</span>
+                </button>
+              </div>
+              <form onSubmit={handleSaveMetadata} className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div className="space-y-1">
+                  <label className="block font-mono text-[10px] uppercase text-slate-400">Camera Name</label>
+                  <input
+                    type="text"
+                    value={editName}
+                    onChange={(e) => setEditName(e.target.value)}
+                    className="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-100"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="block font-mono text-[10px] uppercase text-slate-400">Stream URL / Source</label>
+                  <input
+                    type="text"
+                    value={editSource}
+                    onChange={(e) => setEditSource(e.target.value)}
+                    placeholder="rtsp://, https://...m3u8, .mp4, .jpg, or sample1"
+                    className="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-100 font-mono"
+                  />
+                </div>
+                <div className="space-y-1 sm:col-span-2 flex flex-col sm:flex-row gap-2 items-stretch sm:items-end">
+                  <div className="flex-1 space-y-1">
+                    <label className="block font-mono text-[10px] uppercase text-slate-400">Notes</label>
+                    <input
+                      type="text"
+                      value={editNotes}
+                      onChange={(e) => setEditNotes(e.target.value)}
+                      className="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-100"
+                    />
+                  </div>
+                  <Button type="submit" variant="primary" size="sm" disabled={metaSaving}>
+                    <Save className="w-3.5 h-3.5" />
+                    <span>{metaSaving ? "Saving..." : "Update Stream"}</span>
+                  </Button>
+                </div>
+                {metaError && (
+                  <div className="sm:col-span-2 p-2 rounded-lg bg-rose-950/80 border border-rose-700 text-rose-200 font-mono text-[11px]">
+                    {metaError}
+                  </div>
+                )}
+              </form>
+
+              <div className="flex items-center justify-between pt-2 border-t border-slate-800">
                 <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200 flex items-center gap-1.5 font-display">
                   <MapPin className="w-4 h-4 text-emerald-400" />
                   <span>Geospatial Placement & Heading ({selectedCam.name})</span>
@@ -760,6 +1110,59 @@ export const CamerasView: React.FC = () => {
                 camera={selectedCam}
                 onSaveLocation={handleSaveLocation}
               />
+
+              {/* Road-Plane Homography Calibration Section */}
+              <div id="calibration" className="pt-3 border-t border-slate-800 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-200 font-display">
+                    Road-Plane Homography Calibration ({selectedCam.id})
+                  </h4>
+                  <span
+                    className={`text-[10px] font-mono px-2 py-0.5 rounded border ${
+                      calibration
+                        ? "bg-emerald-950/70 border-emerald-700 text-emerald-300"
+                        : "bg-amber-950/70 border-amber-700 text-amber-300"
+                    }`}
+                  >
+                    {calibration ? "Calibrated (km/h active)" : "Uncalibrated (px/s only)"}
+                  </span>
+                </div>
+                <form onSubmit={handleSaveCalibration} className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                  <div className="space-y-1">
+                    <label className="block font-mono text-[10px] text-slate-400">
+                      4 Image Points (px)
+                    </label>
+                    <input
+                      type="text"
+                      value={calibImageJson}
+                      onChange={(e) => setCalibImageJson(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-100 font-mono text-[11px]"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="block font-mono text-[10px] text-slate-400">
+                      4 Ground Points (meters)
+                    </label>
+                    <input
+                      type="text"
+                      value={calibGroundJson}
+                      onChange={(e) => setCalibGroundJson(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-100 font-mono text-[11px]"
+                    />
+                  </div>
+                  {calibError && (
+                    <div className="sm:col-span-2 text-[11px] font-mono text-rose-300">
+                      {calibError}
+                    </div>
+                  )}
+                  <div className="sm:col-span-2 flex justify-end">
+                    <Button type="submit" variant="secondary" size="sm" disabled={calibSaving}>
+                      <Save className="w-3.5 h-3.5" />
+                      <span>{calibSaving ? "Saving..." : "Save Homography Calibration"}</span>
+                    </Button>
+                  </div>
+                </form>
+              </div>
             </GlassCard>
           )}
         </div>
@@ -795,6 +1198,19 @@ export const CamerasView: React.FC = () => {
           </div>
         </div>
       )}
+      <PublicCameraImportModal
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        onImported={async (imported) => {
+          const updatedList = await api.getCameras();
+          setCameras(updatedList);
+          if (imported.length > 0) {
+            handleSelectCamera(imported[0]);
+            setSaveStatus(`Imported ${imported.length} live road CCTV camera(s)!`);
+            setTimeout(() => setSaveStatus(null), 4000);
+          }
+        }}
+      />
     </div>
   );
 };

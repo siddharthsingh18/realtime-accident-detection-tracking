@@ -7,6 +7,13 @@ from api.models import (
     CameraUpdateRequest,
     CameraCalibrationData,
     CameraCalibrationRequest,
+    PublicCameraImportRequest,
+    PublicCameraImportResponse,
+)
+from api.public_cameras import (
+    fetch_caltrans_cameras,
+    fetch_tfl_jamcams,
+    validate_stream_url,
 )
 from src.calibration import load_camera_calibration, HomographyCalibrator
 
@@ -19,6 +26,60 @@ def list_cameras():
     return [CameraItem(**c) for c in cams]
 
 
+@router.post("/import-public", response_model=PublicCameraImportResponse)
+def import_public_cameras(body: PublicCameraImportRequest):
+    """Fetch real public road CCTV cameras and upsert them into the camera registry."""
+    try:
+        if body.provider == "tfl_jamcams":
+            fetched = fetch_tfl_jamcams(search=body.search, limit=body.limit, mode=body.mode)
+        else:
+            fetched = fetch_caltrans_cameras(
+                district=body.district,
+                search=body.search,
+                limit=body.limit,
+                mode=body.mode,
+            )
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+    saved: List[CameraItem] = []
+    for item in fetched:
+        try:
+            safe_source = validate_stream_url(item["source"])
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=f"Imported camera URL rejected: {e}")
+
+        profile = dict(item.get("settings_profile") or {})
+        for url_key in ("snapshot_url", "video_url"):
+            if isinstance(profile.get(url_key), str) and profile[url_key]:
+                try:
+                    profile[url_key] = validate_stream_url(profile[url_key])
+                except ValueError:
+                    profile[url_key] = None
+
+        existing = db.get_camera(item["id"])
+        merged_profile = dict(existing.get("settings_profile") or {}) if existing else {}
+        merged_profile.update(profile)
+        cam = db.upsert_camera(
+            camera_id=item["id"],
+            name=item["name"],
+            source=safe_source,
+            lat=item["lat"],
+            lng=item["lng"],
+            heading=item.get("heading"),
+            notes=item.get("notes"),
+            settings_profile=merged_profile,
+            ignore_region=(existing.get("ignore_region") if existing else None) or [],
+        )
+        saved.append(CameraItem(**cam))
+
+    return PublicCameraImportResponse(
+        provider=body.provider,
+        imported_count=len(saved),
+        cameras=saved,
+    )
+
+
 @router.get("/{camera_id}", response_model=CameraItem)
 def get_camera(camera_id: str):
     cam = db.get_camera(camera_id)
@@ -29,10 +90,17 @@ def get_camera(camera_id: str):
 
 @router.put("/{camera_id}", response_model=CameraItem)
 def update_camera(camera_id: str, body: CameraUpdateRequest):
+    source = (body.source or "").strip()
+    if "://" in source:
+        try:
+            source = validate_stream_url(source)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
     cam = db.upsert_camera(
         camera_id=camera_id,
         name=body.name,
-        source=body.source,
+        source=source,
         lat=body.lat,
         lng=body.lng,
         heading=body.heading,

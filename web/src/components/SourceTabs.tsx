@@ -1,7 +1,7 @@
 import React from "react";
 import { SourceType, useSessionStore } from "../store/useSessionStore";
 import { useShallow } from "zustand/react/shallow";
-import { Upload, Camera, Film, Layers, PlaySquare } from "lucide-react";
+import { Upload, Camera, Film, Layers, PlaySquare, Radio } from "lucide-react";
 
 interface TabItem {
   id: SourceType;
@@ -13,6 +13,7 @@ interface TabItem {
 const TABS: TabItem[] = [
   { id: "sample1", label: "Sample 1", badge: "Crash", icon: <Film className="w-4 h-4" /> },
   { id: "sample2", label: "Sample 2", badge: "Multi-Car", icon: <Layers className="w-4 h-4" /> },
+  { id: "stream", label: "Live CCTV", badge: "RTSP/HTTP", icon: <Radio className="w-4 h-4" /> },
   { id: "upload", label: "Upload Video", icon: <Upload className="w-4 h-4" /> },
   { id: "webcam", label: "Live Webcam", icon: <Camera className="w-4 h-4" /> },
   { id: "demos", label: "Demos Gallery", badge: "H.264", icon: <PlaySquare className="w-4 h-4" /> },

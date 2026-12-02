@@ -107,6 +107,8 @@ export const TelemetryMessageSchema = z.object({
   zones: z.array(ZoneTelemetrySchema),
   events: z.array(TelemetryEventSchema),
   finished: z.boolean().optional(),
+  stream_kind: z.enum(["file", "live", "looping_clip", "snapshot"]).optional(),
+  is_calibrated: z.boolean().nullable().optional(),
 });
 
 export type TelemetryMessage = z.infer<typeof TelemetryMessageSchema>;
@@ -296,9 +298,19 @@ export const SessionCreateResponseSchema = z.object({
   camera_id: z.string().default("cam_01"),
   total_frames: z.number().nullable().optional(),
   fps: z.number(),
+  stream_kind: z.enum(["file", "live", "looping_clip", "snapshot"]).optional(),
   message: z.string(),
   output_url: z.string().nullable().optional(),
 });
+
+export const CameraCalibrationDataSchema = z.object({
+  camera_id: z.string(),
+  image_points: z.array(z.array(z.number())),
+  ground_points: z.array(z.array(z.number())),
+  matrix: z.array(z.array(z.number())),
+});
+
+export type CameraCalibrationData = z.infer<typeof CameraCalibrationDataSchema>;
 
 export type SessionCreateResponse = z.infer<typeof SessionCreateResponseSchema>;
 

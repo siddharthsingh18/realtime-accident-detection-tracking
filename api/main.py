@@ -57,6 +57,7 @@ from api.models import (
     WebSocketTicketResponse,
 )
 from api.processor import FrameProcessor, get_detector_status, get_loaded_detector, get_shared_detector
+from api.public_cameras import resolve_safe_http_stream_url, validate_stream_url
 from api.session_manager import frames_to_skip, session_manager
 from api.routes_demos import router as demos_router
 from api.routes_incidents import router as incidents_router
@@ -412,22 +413,36 @@ async def create_session(
 
     elif parsed_source == "webcam":
         pass
-    elif parsed_source == "rtsp":
+    elif parsed_source in ("rtsp", "stream"):
         cam = db.get_camera(parsed_camera_id)
-        rtsp_source = cam.get("source") if cam else None
-        if not isinstance(rtsp_source, str) or not rtsp_source.lower().startswith(("rtsp://", "rtsps://")):
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Configured camera source is not an RTSP URL")
-        source_path = rtsp_source
+        stream_source = cam.get("source") if cam else None
+        if not isinstance(stream_source, str):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Configured camera does not have a live stream URL",
+            )
+        if parsed_source == "rtsp" and not stream_source.lower().startswith(("rtsp://", "rtsps://")):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Configured camera source is not an RTSP URL",
+            )
+        try:
+            source_path = resolve_safe_http_stream_url(validate_stream_url(stream_source))
+        except ValueError as e:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     else:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Unknown source mode: '{parsed_source}'")
 
-    session = session_manager.create_session(
-        source=parsed_source,
-        camera_id=parsed_camera_id,
-        source_path=source_path,
-        temp_file_path=temp_file_path,
-        settings=parsed_settings,
-    )
+    try:
+        session = session_manager.create_session(
+            source=parsed_source,
+            camera_id=parsed_camera_id,
+            source_path=source_path,
+            temp_file_path=temp_file_path,
+            settings=parsed_settings,
+        )
+    except (FileNotFoundError, RuntimeError) as e:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
 
     return SessionCreateResponse(
         session_id=session.session_id,
@@ -435,6 +450,7 @@ async def create_session(
         camera_id=session.camera_id,
         total_frames=session.total_frames,
         fps=session.fps,
+        stream_kind=getattr(session, "stream_kind", "file"),
         message=f"Session {session.session_id} initialized for camera {session.camera_id}",
         output_url=f"/api/sessions/{session.session_id}/output" if parsed_source == "upload" else None,
     )
@@ -469,7 +485,11 @@ async def websocket_stream_endpoint(websocket: WebSocket, session_id: str):
     if not await accept_authenticated_websocket(websocket):
         return
     session = session_manager.get_session(session_id)
-    if not session or not session.cap or not session.processor:
+    if (
+        not session
+        or not session.processor
+        or (not session.cap and not getattr(session, "is_snapshot_stream", False))
+    ):
         await websocket.close(code=4004, reason="Session not found or not initialized for streaming")
         return
 
@@ -679,7 +699,10 @@ async def websocket_stream_endpoint(websocket: WebSocket, session_id: str):
                 next_frame_time = frame_idx * target_dt
                 sleep_time = next_frame_time - elapsed
                 if sleep_time > 0:
-                    await asyncio.sleep(sleep_time)
+                    try:
+                        await asyncio.wait_for(stop_event.wait(), timeout=sleep_time)
+                    except asyncio.TimeoutError:
+                        pass
 
     except WebSocketDisconnect:
         logger.info(f"WebSocket client disconnected from session {session_id}")

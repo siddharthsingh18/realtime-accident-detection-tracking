@@ -122,6 +122,7 @@ class FrameProcessor:
         camera_id: str = "cam_01",
         session_id: Optional[str] = None,
         ignore_region: Optional[List[List[float]]] = None,
+        stream_kind: str = "file",
     ):
         self.settings = settings or PipelineSettings()
         self.fps = max(1.0, fps)
@@ -129,6 +130,7 @@ class FrameProcessor:
         self.camera_id = camera_id
         self.session_id = session_id or f"sess_{camera_id}_{int(time.time())}"
         self.ignore_region = ignore_region or []
+        self.stream_kind = stream_kind
 
         # Timeouts in frames
         self.persistence_frames = seconds_to_frames(self.settings.persistence_seconds, self.fps)
@@ -228,6 +230,25 @@ class FrameProcessor:
         self.active_incidents_by_zone: Dict[int, str] = {}
         self.dropped_frames: int = 0
         self.last_frame_time = time.time()
+        self._seen_loop_incident_keys: Set[Tuple[int, int, str]] = set()
+        self._dedupe_loop_incidents: bool = False
+
+    def reset_loop_state(self, is_identical_loop: bool = True):
+        """Reset tracker and state-machine buffers when a looping clip restarts."""
+        if hasattr(self.tracker, "reset"):
+            self.tracker.reset()
+        if hasattr(self.collision_detector, "reset"):
+            self.collision_detector.reset()
+        if hasattr(self.persistence_mgr, "reset"):
+            self.persistence_mgr.reset()
+        self.previous_confirmed_zone_ids.clear()
+        self.active_incidents_by_zone.clear()
+        self.zone_origins.clear()
+        if is_identical_loop:
+            self._dedupe_loop_incidents = True
+        else:
+            self._dedupe_loop_incidents = False
+            self._seen_loop_incident_keys.clear()
 
     def update_settings(self, new_settings: PipelineSettings):
         if new_settings.half_precision and (
@@ -356,7 +377,7 @@ class FrameProcessor:
 
         # 3. Collision Heuristic + Ignore Region Filter + Confirmation Logic
         t_l0 = time.time()
-        if self.settings.use_collision_heuristic:
+        if self.settings.use_collision_heuristic and self.stream_kind != "snapshot":
             collisions = self.collision_detector.detect(
                 tracked_vehicles,
                 fps=effective_fps,
@@ -434,6 +455,15 @@ class FrameProcessor:
         for zid in sorted(newly_confirmed):
             target_zone = next((z for z in confirmed_accidents if z.zone_id == zid), None)
             bbox_coords = tuple(float(c) for c in target_zone.bbox) if target_zone else None
+            origin_label = self.zone_origins.get(zid, "detector")
+            if bbox_coords is not None:
+                cx = (bbox_coords[0] + bbox_coords[2]) / 2.0
+                cy = (bbox_coords[1] + bbox_coords[3]) / 2.0
+                dedupe_key = (round(cx / 50.0), round(cy / 50.0), origin_label)
+                if self._dedupe_loop_incidents and dedupe_key in self._seen_loop_incident_keys:
+                    logger.info("Skipping duplicate confirmed alert on unchanged looping clip for Zone #%s", zid)
+                    continue
+                self._seen_loop_incident_keys.add(dedupe_key)
             details_suffix = " (possible static wreck)" if target_zone and getattr(target_zone, "static_filter", None) and target_zone.static_filter.get("is_static") else ""
             events.append(
                 TelemetryEvent(
@@ -443,7 +473,7 @@ class FrameProcessor:
                     timestamp_ms=timestamp_ms,
                     camera_id=self.camera_id,
                     bbox=bbox_coords,
-                    details=f"Accident confirmed in Zone #{zid} via {self.zone_origins.get(zid, 'detector')}{details_suffix}",
+                    details=f"Accident confirmed in Zone #{zid} via {origin_label}{details_suffix}",
                 )
             )
 
@@ -628,15 +658,20 @@ class FrameProcessor:
         jpeg_bytes = self.encode_preview(annotated_frame) if encode_preview else b""
         t_render = (time.time() - t_r0) * 1000
 
-        # Build detailed TrackTelemetry
+        # Build detailed TrackTelemetry (suppress unreliable speeds in snapshot mode)
         tracks_telemetry: List[TrackTelemetry] = []
+        is_snapshot = self.stream_kind == "snapshot"
         for v in tracked_vehicles:
             trail_pts: List[Tuple[float, float]] = []
             if hasattr(v, "history") and v.history:
                 trail_pts = [(float(pt[0]), float(pt[1])) for pt in v.history][-30:]
 
-            speed_px = float(getattr(v, "speed_px_s", 0.0))
-            speed_kmh = round(float(v.speed_kmh), 1) if getattr(v, "speed_kmh", None) is not None else None
+            speed_px = 0.0 if is_snapshot else float(getattr(v, "speed_px_s", 0.0))
+            speed_kmh = (
+                None
+                if is_snapshot
+                else (round(float(v.speed_kmh), 1) if getattr(v, "speed_kmh", None) is not None else None)
+            )
 
             tracks_telemetry.append(
                 TrackTelemetry(
@@ -694,6 +729,8 @@ class FrameProcessor:
             zones=zone_telemetry,
             events=events,
             finished=False,
+            stream_kind=self.stream_kind,
+            is_calibrated=bool(self.calibrator and getattr(self.calibrator, "is_calibrated", False)),
         )
 
         return jpeg_bytes, telemetry, annotated_frame

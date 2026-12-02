@@ -13,6 +13,8 @@ import {
   IncidentListResponseSchema,
   CameraItem,
   CameraItemSchema,
+  CameraCalibrationData,
+  CameraCalibrationDataSchema,
   SystemStatusResponse,
   SystemStatusResponseSchema,
   StatsResponse,
@@ -144,7 +146,7 @@ export const api = {
 
   // Sessions
   async createSession(
-    source: "upload" | "sample1" | "sample2" | "webcam" | "rtsp",
+    source: "upload" | "sample1" | "sample2" | "webcam" | "rtsp" | "stream",
     settings?: Partial<PipelineSettings>,
     file?: File,
     cameraId: string = "cam_01"
@@ -299,6 +301,43 @@ export const api = {
       headers: getAuthHeaders(),
     });
     await handleResponse(res);
+  },
+
+  async importPublicCameras(payload: {
+    provider: "tfl_jamcams" | "caltrans";
+    district?: number;
+    search?: string;
+    limit?: number;
+    mode?: "video" | "snapshot";
+  }): Promise<{ provider: string; imported_count: number; cameras: CameraItem[] }> {
+    const res = await fetch(`${API_BASE}/api/cameras/import-public`, {
+      method: "POST",
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
+    });
+    return handleResponse(res);
+  },
+
+  async getCameraCalibration(id: string): Promise<CameraCalibrationData | null> {
+    const res = await fetch(`${API_BASE}/api/cameras/${id}/calibration`, {
+      headers: getAuthHeaders(),
+    });
+    if (res.status === 404) {
+      return null;
+    }
+    return handleResponse(res, CameraCalibrationDataSchema);
+  },
+
+  async setCameraCalibration(
+    id: string,
+    payload: { image_points: number[][]; ground_points: number[][] }
+  ): Promise<CameraCalibrationData> {
+    const res = await fetch(`${API_BASE}/api/cameras/${id}/calibration`, {
+      method: "PUT",
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
+    });
+    return handleResponse(res, CameraCalibrationDataSchema);
   },
 
   // Compare

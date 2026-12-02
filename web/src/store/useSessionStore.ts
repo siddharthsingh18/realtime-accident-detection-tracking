@@ -3,7 +3,7 @@ import { PipelineSettings, TelemetryMessage, TelemetryEvent } from "../api/types
 import { DEFAULT_SETTINGS } from "../mock/mockData";
 
 export type SessionStatus = "idle" | "connecting" | "connected" | "reconnecting" | "offline" | "running" | "paused" | "stopping" | "error" | "finished";
-export type SourceType = "upload" | "sample1" | "sample2" | "webcam" | "demos";
+export type SourceType = "upload" | "sample1" | "sample2" | "webcam" | "demos" | "stream";
 export type WallLayout = "1" | "2" | "4" | "9";
 export type DensityMode = "comfortable" | "compact";
 export type ThemeMode = "dark" | "light" | "high-contrast";

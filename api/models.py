@@ -80,7 +80,7 @@ class SettingsValidateResponse(BaseModel):
 
 
 class SessionCreateRequest(BaseModel):
-    source: Literal["upload", "sample1", "sample2", "webcam", "rtsp"]
+    source: Literal["upload", "sample1", "sample2", "webcam", "rtsp", "stream"]
     camera_id: Optional[str] = "cam_01"
     settings: Optional[PipelineSettings] = None
 
@@ -91,6 +91,7 @@ class SessionCreateResponse(BaseModel):
     camera_id: str = "cam_01"
     total_frames: Optional[int] = None
     fps: float
+    stream_kind: Literal["file", "live", "looping_clip", "snapshot"] = "file"
     message: str
     output_url: Optional[str] = None
 
@@ -158,6 +159,8 @@ class TelemetryMessage(BaseModel):
     zones: List[ZoneTelemetry]
     events: List[TelemetryEvent]
     finished: bool = False
+    stream_kind: Literal["file", "live", "looping_clip", "snapshot"] = "file"
+    is_calibrated: Optional[bool] = None
 
 
 class DemoItem(BaseModel):
@@ -246,6 +249,20 @@ class CameraUpdateRequest(BaseModel):
     notes: Optional[str] = None
     settings_profile: Optional[Dict[str, Any]] = None
     ignore_region: Optional[List[List[float]]] = None
+
+
+class PublicCameraImportRequest(BaseModel):
+    provider: Literal["tfl_jamcams", "caltrans"] = "tfl_jamcams"
+    district: int = Field(7, ge=1, le=12)
+    search: Optional[str] = None
+    limit: int = Field(12, ge=1, le=50)
+    mode: Literal["video", "snapshot"] = "video"
+
+
+class PublicCameraImportResponse(BaseModel):
+    provider: str
+    imported_count: int
+    cameras: List[CameraItem]
 
 
 # --- System Status Model ---
