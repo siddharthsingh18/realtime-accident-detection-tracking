@@ -70,7 +70,9 @@ describe("FocusView Live CCTV, Calibration Warning & Quality Badges", () => {
     ).toBeInTheDocument();
 
     expect(screen.getByText(/Looping clip, not live/i)).toBeInTheDocument();
-    expect(screen.getByText(/Live Road CCTV Stream \(Piccadilly Circus\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Road CCTV Stream \(Piccadilly Circus\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Powered by TfL Open Data/i)).toBeInTheDocument();
+    expect(screen.getByText(/Idle - open to start analysis/i)).toBeInTheDocument();
     expect(
       screen.getByText("https://s3-eu-west-1.amazonaws.com/jamcams.tfl.gov.uk/00001.07450.mp4")
     ).toBeInTheDocument();
@@ -127,7 +129,8 @@ describe("FocusView Live CCTV, Calibration Warning & Quality Badges", () => {
       </MemoryRouter>
     );
 
-    expect(await screen.findByText(/Snapshot mode, low frame rate/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Snapshot mode, not live/i)).toBeInTheDocument();
+    expect(screen.getByText(/Single-frame detections only/i)).toBeInTheDocument();
     expect(screen.getByText(/Suppressed \(snapshot mode\)/i)).toBeInTheDocument();
     expect(
       screen.queryByText(/This camera is not calibrated/i)

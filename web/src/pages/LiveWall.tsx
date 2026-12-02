@@ -5,7 +5,12 @@ import { useSessionStore } from "../store/useSessionStore";
 import { useShallow } from "zustand/react/shallow";
 import { api } from "../api/client";
 import { StreamWebSocket } from "../api/websocket";
-import { TelemetryMessage, CameraItem } from "../api/types";
+import { TelemetryMessage, CameraItem, FeedKind } from "../api/types";
+import {
+  FeedKindBadge,
+  resolveCameraAttribution,
+  resolveFeedKind,
+} from "../components/FeedKindBadge";
 import {
   Monitor,
   Maximize2,
@@ -43,6 +48,7 @@ export const LiveWall: React.FC = () => {
     setDevToolsEnabled,
     setCameraStatus,
     addToast,
+    setActiveAttributions,
   } = useSessionStore(
     useShallow((s) => ({
       wallLayout: s.wallLayout,
@@ -56,6 +62,7 @@ export const LiveWall: React.FC = () => {
       setDevToolsEnabled: s.setDevToolsEnabled,
       setCameraStatus: s.setCameraStatus,
       addToast: s.addToast,
+      setActiveAttributions: s.setActiveAttributions,
     }))
   );
 
@@ -82,6 +89,15 @@ export const LiveWall: React.FC = () => {
       })
       .catch((e) => console.warn("Failed to load cameras for Live Wall:", e));
   }, [setTileCameras]);
+
+  useEffect(() => {
+    const attrs = cameras
+      .filter((c) => tileCameras.includes(c.id))
+      .map((c) => resolveCameraAttribution(c))
+      .filter((a): a is string => Boolean(a));
+    setActiveAttributions(attrs);
+    return () => setActiveAttributions([]);
+  }, [cameras, tileCameras, setActiveAttributions]);
 
   useEffect(() => {
     let cancelled = false;
@@ -348,6 +364,7 @@ export const LiveWall: React.FC = () => {
                       cameraId={camId}
                       name={name}
                       source={cam?.source || "sample1"}
+                      feedKind={resolveFeedKind(cam)}
                       isSelected={isSelected}
                       isConfirmedAlert={isConfirmedAlert}
                       isMaintained={isMaintained}
@@ -381,15 +398,31 @@ export const LiveWall: React.FC = () => {
           </AnimatePresence>
         </motion.div>
       )}
+      {cameras.some((c) => tileCameras.includes(c.id) && resolveCameraAttribution(c)) && (
+        <footer className="text-[11px] font-mono text-slate-400 px-1 flex flex-wrap items-center justify-between gap-2">
+          <span>
+            {Array.from(
+              new Set(
+                cameras
+                  .filter((c) => tileCameras.includes(c.id))
+                  .map((c) => resolveCameraAttribution(c))
+                  .filter((a): a is string => Boolean(a))
+              )
+            ).join(" • ")}
+          </span>
+          <span>Max 4 concurrent sessions</span>
+        </footer>
+      )}
     </div>
   );
 };
 
-// Subcomponent for each live camera tile
+// Subcomponent for each camera tile
 interface TileProps {
   cameraId: string;
   name: string;
   source: string;
+  feedKind: FeedKind;
   isSelected: boolean;
   isConfirmedAlert: boolean;
   isMaintained: boolean;
@@ -407,6 +440,7 @@ const CameraTile: React.FC<TileProps> = ({
   cameraId,
   name,
   source,
+  feedKind,
   isSelected,
   isConfirmedAlert,
   isMaintained,
@@ -564,8 +598,9 @@ const CameraTile: React.FC<TileProps> = ({
                 : "text-slate-400 border-slate-700 bg-slate-900/40"
             }`}
           >
-            {cameraStatus}
+            {cameraStatus === "idle" ? "Idle" : cameraStatus}
           </span>
+          <FeedKindBadge feedKind={feedKind} size="sm" />
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">

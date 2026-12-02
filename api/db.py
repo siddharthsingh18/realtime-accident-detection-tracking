@@ -123,6 +123,16 @@ def init_db():
             except sqlite3.OperationalError:
                 pass
 
+            try:
+                cur.execute("ALTER TABLE cameras ADD COLUMN feed_kind TEXT;")
+            except sqlite3.OperationalError:
+                pass
+
+            try:
+                cur.execute("ALTER TABLE cameras ADD COLUMN attribution TEXT;")
+            except sqlite3.OperationalError:
+                pass
+
             # Seed default cameras if table is empty
             cur = conn.cursor()
             cur.execute("SELECT COUNT(*) FROM cameras")
@@ -522,14 +532,25 @@ def upsert_camera(
     notes: Optional[str] = None,
     settings_profile: Optional[Dict[str, Any]] = None,
     ignore_region: Optional[List[List[float]]] = None,
+    feed_kind: Optional[str] = None,
+    attribution: Optional[str] = None,
 ) -> Dict[str, Any]:
+    from api.public_cameras import classify_feed_kind, get_source_attribution
+
+    resolved_profile = dict(settings_profile or {})
+    resolved_feed_kind = feed_kind or classify_feed_kind(source, resolved_profile)
+    resolved_attribution = (
+        attribution
+        if attribution is not None
+        else get_source_attribution(camera_id, source, resolved_profile)
+    )
     conn = get_connection()
     try:
         now = datetime.now(timezone.utc).isoformat()
         with conn:
             conn.execute("""
-            INSERT INTO cameras (id, name, source, lat, lng, heading, notes, settings_profile_json, ignore_region_json, created_at, is_deleted)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+            INSERT INTO cameras (id, name, source, lat, lng, heading, notes, feed_kind, attribution, settings_profile_json, ignore_region_json, created_at, is_deleted)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
             ON CONFLICT(id) DO UPDATE SET
                 name = excluded.name,
                 source = excluded.source,
@@ -537,6 +558,8 @@ def upsert_camera(
                 lng = excluded.lng,
                 heading = excluded.heading,
                 notes = excluded.notes,
+                feed_kind = excluded.feed_kind,
+                attribution = excluded.attribution,
                 settings_profile_json = excluded.settings_profile_json,
                 ignore_region_json = excluded.ignore_region_json,
                 is_deleted = 0
@@ -548,7 +571,9 @@ def upsert_camera(
                 lng,
                 heading,
                 notes or "",
-                json.dumps(settings_profile or {}),
+                resolved_feed_kind,
+                resolved_attribution,
+                json.dumps(resolved_profile),
                 json.dumps(ignore_region or []),
                 now,
             ))
@@ -585,8 +610,14 @@ def _format_incident_row(row: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _format_camera_row(row: Dict[str, Any]) -> Dict[str, Any]:
-    row["settings_profile"] = json.loads(row.get("settings_profile_json") or "{}")
+    from api.public_cameras import classify_feed_kind, get_source_attribution
+
+    profile = json.loads(row.get("settings_profile_json") or "{}")
+    row["settings_profile"] = profile
     row["ignore_region"] = json.loads(row.get("ignore_region_json") or "[]")
+    row["feed_kind"] = row.get("feed_kind") or classify_feed_kind(row.get("source"), profile)
+    if row.get("attribution") is None:
+        row["attribution"] = get_source_attribution(row.get("id", ""), row.get("source"), profile)
     return row
 
 

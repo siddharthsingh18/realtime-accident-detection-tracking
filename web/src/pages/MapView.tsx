@@ -22,6 +22,12 @@ import {
 } from "../config/mapConfig";
 import { GlassCard } from "../components/ui/GlassCard";
 import { PublicCameraImportModal } from "../components/PublicCameraImportModal";
+import {
+  FEED_KIND_LABELS,
+  FeedKindBadge,
+  resolveCameraAttribution,
+  resolveFeedKind,
+} from "../components/FeedKindBadge";
 
 import {
   MapPin,
@@ -82,6 +88,7 @@ export const MapView: React.FC = () => {
     effectsQuality,
     theme,
     setAlertDrawerOpen,
+    setActiveAttributions,
   } = useSessionStore(
     useShallow((s) => ({
       cameraTelemetry: s.cameraTelemetry,
@@ -89,9 +96,17 @@ export const MapView: React.FC = () => {
       effectsQuality: s.effectsQuality,
       theme: s.theme,
       setAlertDrawerOpen: s.setAlertDrawerOpen,
+      setActiveAttributions: s.setActiveAttributions,
     }))
   );
 
+  useEffect(() => {
+    const attrs = cameras
+      .map((c) => resolveCameraAttribution(c))
+      .filter((a): a is string => Boolean(a));
+    setActiveAttributions(attrs);
+    return () => setActiveAttributions([]);
+  }, [cameras, setActiveAttributions]);
   const isUserInteractingRef = useRef<boolean>(false);
   const lastEasedCameraRef = useRef<string | null>(null);
   const allowMotion = effectsQuality !== "off" && !prefersReducedMotion;
@@ -430,9 +445,19 @@ export const MapView: React.FC = () => {
           });
 
           // Popup Content
+          const feedKind = resolveFeedKind(cam);
+          const camAttr = resolveCameraAttribution(cam);
+          const runningLabel =
+            feedKind === "live_stream"
+              ? "LIVE"
+              : feedKind === "looping_clip"
+              ? "LOOPING"
+              : feedKind === "snapshot"
+              ? "SNAPSHOT"
+              : "RUNNING";
           const popupHtml = `
-            <div class="font-sans text-xs bg-slate-950 text-slate-200 p-3 rounded-xl border border-slate-800 shadow-2xl min-w-[210px]">
-              <div class="flex items-center justify-between border-b border-slate-800 pb-2 mb-2">
+            <div class="font-sans text-xs bg-slate-950 text-slate-200 p-3 rounded-xl border border-slate-800 shadow-2xl min-w-[220px]">
+              <div class="flex items-center justify-between border-b border-slate-800 pb-2 mb-2 gap-2">
                 <span class="font-bold text-slate-100">${cam.name}</span>
                 <span class="font-mono text-[10px] px-1.5 py-0.5 rounded ${
                   hasIncident
@@ -440,20 +465,23 @@ export const MapView: React.FC = () => {
                     : isRunning
                     ? "bg-cyan-950 text-cyan-400 border border-cyan-800"
                     : "bg-slate-900 text-slate-400 border border-slate-700"
-                }">${hasIncident ? "ALERT" : isRunning ? "LIVE" : "IDLE"}</span>
+                }">${hasIncident ? "ALERT" : isRunning ? runningLabel : "IDLE"}</span>
               </div>
               <div class="space-y-1 font-mono text-[11px] text-slate-400 mb-3">
+                <div>Type: <span class="text-amber-300">${FEED_KIND_LABELS[feedKind]}</span></div>
+                ${!isRunning ? `<div class="text-slate-400">Idle - open to start analysis</div>` : ""}
                 <div>Source: <span class="text-slate-300 max-w-[160px] inline-block truncate align-bottom">${cam.source}</span></div>
                 <div>Coords: <span class="text-slate-300">${lat.toFixed(4)}, ${lng.toFixed(4)}</span></div>
                 ${typeof cam.heading === "number" ? `<div>Heading: <span class="text-slate-300">${cam.heading}°</span></div>` : ""}
                 ${tel ? `<div>FPS: <span class="text-emerald-400 font-bold">${tel.fps.toFixed(1)}</span></div>` : ""}
                 ${hasIncident ? `<div class="text-rose-400 font-bold">Confirmed Accidents: ${tel?.confirmed_accidents}</div>` : ""}
+                ${camAttr ? `<div class="text-[10px] text-slate-400 pt-1">${camAttr}</div>` : ""}
               </div>
               <button
                 id="btn-open-focus-${cam.id}"
                 class="w-full py-1.5 px-3 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer shadow-md"
               >
-                Open Live Focus View
+                Open Focus View
               </button>
             </div>
           `;
@@ -855,10 +883,18 @@ export const MapView: React.FC = () => {
 
             {selectedEntity.type === "camera" ? (
               <div className="space-y-2 text-[11px] text-slate-400">
+                <div className="flex items-center justify-between gap-2">
+                  <FeedKindBadge feedKind={resolveFeedKind(selectedEntity.data)} />
+                  {cameraStatus[selectedEntity.data.id] !== "running" && (
+                    <span className="text-[10px] text-slate-400">
+                      Idle - open to start analysis
+                    </span>
+                  )}
+                </div>
                 {typeof selectedEntity.data.settings_profile?.snapshot_url === "string" && (
                   <img
                     src={selectedEntity.data.settings_profile.snapshot_url}
-                    alt={`${selectedEntity.data.name} live road snapshot`}
+                    alt={`${selectedEntity.data.name} road snapshot`}
                     className="w-full h-32 object-cover rounded-lg border border-slate-800 bg-slate-900"
                   />
                 )}
@@ -906,7 +942,7 @@ export const MapView: React.FC = () => {
                   onClick={() => navigate(`/camera/${selectedEntity.data.id}`)}
                   className="w-full mt-2 py-1.5 px-3 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-slate-950 font-bold font-sans text-xs transition shadow-md"
                 >
-                  Open Live Focus View
+                  Open Focus View
                 </button>
               </div>
             ) : (
@@ -1073,6 +1109,20 @@ export const MapView: React.FC = () => {
           }
         }}
       />
+      {cameras.some((c) => resolveCameraAttribution(c)) && (
+        <footer className="text-[11px] font-mono text-slate-400 px-1 flex flex-wrap items-center justify-between gap-2">
+          <span>
+            {Array.from(
+              new Set(
+                cameras
+                  .map((c) => resolveCameraAttribution(c))
+                  .filter((a): a is string => Boolean(a))
+              )
+            ).join(" • ")}
+          </span>
+          <span>Idle - open to start analysis • Max 4 concurrent sessions</span>
+        </footer>
+      )}
     </div>
   );
 };

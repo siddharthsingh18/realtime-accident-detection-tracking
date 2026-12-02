@@ -171,6 +171,9 @@ export const IncidentListResponseSchema = z.object({
 export type IncidentListResponse = z.infer<typeof IncidentListResponseSchema>;
 
 // --- Camera Schema ---
+export const FeedKindSchema = z.enum(["live_stream", "looping_clip", "snapshot", "local_file"]);
+export type FeedKind = z.infer<typeof FeedKindSchema>;
+
 export const CameraItemSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -179,6 +182,8 @@ export const CameraItemSchema = z.object({
   lng: z.number().nullable().optional(),
   heading: z.number().nullable().optional(),
   notes: z.string().nullable().optional(),
+  feed_kind: FeedKindSchema.optional(),
+  attribution: z.string().nullable().optional(),
   settings_profile: z.record(z.string(), z.any()).default({}),
   ignore_region: z.array(z.array(z.number())).default([]),
   created_at: z.string(),

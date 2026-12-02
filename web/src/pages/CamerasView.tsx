@@ -6,6 +6,11 @@ import { useSessionStore } from "../store/useSessionStore";
 import { GlassCard } from "../components/ui/GlassCard";
 import { CameraLocationPicker } from "../components/CameraLocationPicker";
 import { PublicCameraImportModal } from "../components/PublicCameraImportModal";
+import {
+  FeedKindBadge,
+  resolveCameraAttribution,
+  resolveFeedKind,
+} from "../components/FeedKindBadge";
 import { Button, SkeletonRow, EmptyState } from "../components/ui";
 import {
   Camera,
@@ -79,6 +84,15 @@ export const CamerasView: React.FC = () => {
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const cameraTelemetry = useSessionStore((s) => s.cameraTelemetry);
+  const setActiveAttributions = useSessionStore((s) => s.setActiveAttributions);
+
+  useEffect(() => {
+    const attrs = cameras
+      .map((c) => resolveCameraAttribution(c))
+      .filter((a): a is string => Boolean(a));
+    setActiveAttributions(attrs);
+    return () => setActiveAttributions([]);
+  }, [cameras, setActiveAttributions]);
 
   // Convert incoming coordinates (normalized [0..1] or legacy pixels) to canvas pixels
   const parseIncomingPoints = useCallback((raw: any[]): [number, number][] => {
@@ -794,6 +808,7 @@ export const CamerasView: React.FC = () => {
                 </div>
 
                 <div className="flex flex-col items-end gap-1">
+                  <FeedKindBadge feedKind={resolveFeedKind(cam)} />
                   <span className="font-mono text-[10px] bg-slate-950 px-2 py-0.5 rounded border border-slate-800 text-slate-400 uppercase">
                     {cam.ignore_region?.length ? `${cam.ignore_region.length} pts ROI` : "Full Frame"}
                   </span>
@@ -1206,11 +1221,25 @@ export const CamerasView: React.FC = () => {
           setCameras(updatedList);
           if (imported.length > 0) {
             handleSelectCamera(imported[0]);
-            setSaveStatus(`Imported ${imported.length} live road CCTV camera(s)!`);
+            setSaveStatus(`Imported ${imported.length} road CCTV camera(s)!`);
             setTimeout(() => setSaveStatus(null), 4000);
           }
         }}
       />
+      {cameras.some((c) => resolveCameraAttribution(c)) && (
+        <footer className="text-[11px] font-mono text-slate-400 px-1 flex flex-wrap items-center justify-between gap-2">
+          <span>
+            {Array.from(
+              new Set(
+                cameras
+                  .map((c) => resolveCameraAttribution(c))
+                  .filter((a): a is string => Boolean(a))
+              )
+            ).join(" • ")}
+          </span>
+          <span>Idle - open to start analysis • Max 4 concurrent sessions</span>
+        </footer>
+      )}
     </div>
   );
 };

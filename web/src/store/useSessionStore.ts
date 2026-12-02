@@ -63,6 +63,7 @@ interface SessionState {
   toasts: ToastItem[];
   recentIncidentCameraId: string | null;
   incidentFlashActive: boolean;
+  activeAttributions: string[];
 
   // Actions
   setSource: (source: SourceType) => void;
@@ -97,6 +98,7 @@ interface SessionState {
   addToast: (toast: Omit<ToastItem, "id" | "timestamp">) => void;
   removeToast: (id: string) => void;
   triggerIncidentAlert: (cameraId?: string) => void;
+  setActiveAttributions: (attributions: string[]) => void;
   resetSession: () => void;
 }
 
@@ -195,6 +197,7 @@ export const useSessionStore = create<SessionState>((set) => ({
   toasts: [],
   recentIncidentCameraId: null,
   incidentFlashActive: false,
+  activeAttributions: [],
 
   setSource: (source) => set({ source }),
   setUploadedFile: (uploadedFile) => set({ uploadedFile }),
@@ -337,6 +340,11 @@ export const useSessionStore = create<SessionState>((set) => ({
     setTimeout(() => {
       set({ incidentFlashActive: false, recentIncidentCameraId: null });
     }, 2000);
+  },
+
+  setActiveAttributions: (attributions) => {
+    const unique = Array.from(new Set(attributions.filter(Boolean)));
+    set({ activeAttributions: unique });
   },
 
   resetSession: () => set({

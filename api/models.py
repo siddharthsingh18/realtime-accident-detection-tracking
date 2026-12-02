@@ -227,6 +227,9 @@ class CameraCalibrationRequest(BaseModel):
     ground_points: List[List[float]]
 
 
+FeedKind = Literal["live_stream", "looping_clip", "snapshot", "local_file"]
+
+
 class CameraItem(BaseModel):
     id: str
     name: str
@@ -235,6 +238,8 @@ class CameraItem(BaseModel):
     lng: Optional[float] = None
     heading: Optional[float] = None
     notes: Optional[str] = None
+    feed_kind: FeedKind = "local_file"
+    attribution: Optional[str] = None
     settings_profile: Dict[str, Any] = Field(default_factory=dict)
     ignore_region: List[List[float]] = Field(default_factory=list)
     created_at: str
@@ -247,6 +252,8 @@ class CameraUpdateRequest(BaseModel):
     lng: Optional[float] = None
     heading: Optional[float] = None
     notes: Optional[str] = None
+    feed_kind: Optional[FeedKind] = None
+    attribution: Optional[str] = None
     settings_profile: Optional[Dict[str, Any]] = None
     ignore_region: Optional[List[List[float]]] = None
 

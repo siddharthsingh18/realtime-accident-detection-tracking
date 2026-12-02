@@ -71,6 +71,7 @@ export const AppShell: React.FC = () => {
     tileCameras,
     incidentFlashActive,
     triggerIncidentAlert,
+    activeAttributions,
   } = useSessionStore(
     useShallow((s) => ({
       theme: s.theme,
@@ -93,6 +94,7 @@ export const AppShell: React.FC = () => {
       tileCameras: s.tileCameras,
       incidentFlashActive: s.incidentFlashActive,
       triggerIncidentAlert: s.triggerIncidentAlert,
+      activeAttributions: s.activeAttributions,
     }))
   );
 
@@ -783,6 +785,14 @@ export const AppShell: React.FC = () => {
           </div>
           <span>•</span>
           <div className="text-slate-500 hidden md:block">{t("disclaimer")}</div>
+          {activeAttributions.length > 0 && (
+            <>
+              <span>•</span>
+              <div className="text-cyan-300 font-semibold" data-testid="source-attribution-footer">
+                {activeAttributions.join(" • ")}
+              </div>
+            </>
+          )}
         </div>
 
         <div className="flex items-center gap-3 text-slate-400">

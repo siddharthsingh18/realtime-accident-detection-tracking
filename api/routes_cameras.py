@@ -68,6 +68,8 @@ def import_public_cameras(body: PublicCameraImportRequest):
             lng=item["lng"],
             heading=item.get("heading"),
             notes=item.get("notes"),
+            feed_kind=item.get("feed_kind"),
+            attribution=item.get("attribution"),
             settings_profile=merged_profile,
             ignore_region=(existing.get("ignore_region") if existing else None) or [],
         )
@@ -105,6 +107,8 @@ def update_camera(camera_id: str, body: CameraUpdateRequest):
         lng=body.lng,
         heading=body.heading,
         notes=body.notes,
+        feed_kind=body.feed_kind,
+        attribution=body.attribution,
         settings_profile=body.settings_profile,
         ignore_region=body.ignore_region,
     )

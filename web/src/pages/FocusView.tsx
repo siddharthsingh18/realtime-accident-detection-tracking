@@ -24,6 +24,11 @@ import { EventLog } from "../components/EventLog";
 import { VideoHudOverlay } from "../components/ui/VideoHudOverlay";
 import { GlassCard } from "../components/ui/GlassCard";
 import { Badge, Button } from "../components/ui";
+import {
+  FeedKindBadge,
+  resolveCameraAttribution,
+  resolveFeedKind,
+} from "../components/FeedKindBadge";
 
 import {
   Activity,
@@ -139,6 +144,7 @@ export const FocusView: React.FC = () => {
     setSource,
     setActiveCameraId,
     addToast,
+    setActiveAttributions,
     toggleOverlay,
     showZoneBoxes,
     showVehicleBoxes,
@@ -161,6 +167,7 @@ export const FocusView: React.FC = () => {
       setSource: s.setSource,
       setActiveCameraId: s.setActiveCameraId,
       addToast: s.addToast,
+      setActiveAttributions: s.setActiveAttributions,
       toggleOverlay: s.toggleOverlay,
       showZoneBoxes: s.showZoneBoxes,
       showVehicleBoxes: s.showVehicleBoxes,
@@ -458,6 +465,20 @@ export const FocusView: React.FC = () => {
 
   const isSnapshotMode = inferredStreamKind === "snapshot";
   const isLoopingClip = inferredStreamKind === "looping_clip";
+  const effectiveFeedKind = resolveFeedKind(
+    cameraMeta
+      ? {
+          source: cameraMeta.source,
+          feed_kind: cameraMeta.feed_kind,
+        }
+      : null
+  );
+  const cameraAttribution = resolveCameraAttribution(cameraMeta);
+
+  useEffect(() => {
+    setActiveAttributions(cameraAttribution ? [cameraAttribution] : []);
+    return () => setActiveAttributions([]);
+  }, [cameraAttribution, setActiveAttributions]);
 
   // Active tracks summary
   const tracks = useMemo(() => telemetry?.tracks || [], [telemetry?.tracks]);
@@ -481,14 +502,15 @@ export const FocusView: React.FC = () => {
                   Untuned Defaults
                 </Badge>
               )}
-              {isLoopingClip && (
-                <Badge variant="warning" size="sm">
-                  Looping clip, not live
+              <FeedKindBadge feedKind={isSnapshotMode ? "snapshot" : isLoopingClip ? "looping_clip" : effectiveFeedKind} />
+              {status === "idle" && (
+                <Badge variant="neutral" size="sm">
+                  Idle - open to start analysis
                 </Badge>
               )}
               {isSnapshotMode && (
                 <Badge variant="warning" size="sm">
-                  Snapshot mode, low frame rate
+                  Single-frame detections only
                 </Badge>
               )}
             </div>
@@ -675,12 +697,12 @@ export const FocusView: React.FC = () => {
                 <div className="space-y-1 min-w-0">
                   <div className="flex items-center gap-2 font-bold text-cyan-300 uppercase tracking-wider font-display">
                     <Radio className="w-4 h-4" />
-                    <span>Live Road CCTV Stream ({cameraMeta?.name || cameraId})</span>
+                    <span>Road CCTV Stream ({cameraMeta?.name || cameraId})</span>
                   </div>
                   <div className="font-mono text-[11px] text-slate-300 truncate">
                     {cameraMeta?.source && /^(rtsp|rtsps|http|https):\/\//i.test(cameraMeta.source)
                       ? cameraMeta.source
-                      : `Current source '${cameraMeta?.source || "sample1"}' is not a live URL. Set an RTSP/HLS/HTTP URL in Cameras first.`}
+                      : `Current source '${cameraMeta?.source || "sample1"}' is not an external stream URL. Set an RTSP/HLS/HTTP URL in Cameras first.`}
                   </div>
                   {typeof cameraMeta?.lat === "number" && typeof cameraMeta?.lng === "number" && (
                     <div className="font-mono text-[10px] text-slate-400">
@@ -917,6 +939,12 @@ export const FocusView: React.FC = () => {
           )}
         </GlassCard>
       </div>
+      {cameraAttribution && (
+        <footer className="text-[11px] font-mono text-slate-400 px-1 flex flex-wrap items-center justify-between gap-2">
+          <span>{cameraAttribution}</span>
+          <span>Automated detection • Unverified • External footage is not stored</span>
+        </footer>
+      )}
     </div>
   );
 };
