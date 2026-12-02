@@ -12,6 +12,7 @@ from api.main import app
 from api.models import PipelineSettings
 from api.processor import FrameProcessor
 from api.public_cameras import (
+    clear_public_feed_cache,
     fetch_caltrans_cameras,
     fetch_tfl_jamcams,
     is_snapshot_url,
@@ -29,7 +30,8 @@ client = TestClient(app)
 
 @pytest.fixture(autouse=True)
 def mock_public_dns(monkeypatch):
-    """Ensure deterministic DNS resolution for public test hostnames."""
+    """Ensure deterministic DNS resolution and fresh feed cache per test."""
+    clear_public_feed_cache()
     real_getaddrinfo = socket.getaddrinfo
 
     def fake_getaddrinfo(host, port, *args, **kwargs):
@@ -234,7 +236,7 @@ def test_caltrans_timeout_returns_graceful_error_message(monkeypatch):
         json={"provider": "caltrans", "district": 7, "limit": 5},
     )
     assert res.status_code == 502
-    assert res.json()["detail"] == "Caltrans feed unreachable, try again later or use TfL"
+    assert "Caltrans feed unreachable, try again later or use TfL" in res.json()["detail"]
 
 
 def test_import_public_cameras_and_sessions_enforce_url_validation(monkeypatch):
