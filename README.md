@@ -32,13 +32,14 @@ An intelligent, real-time traffic monitoring and incident surveillance system bu
 
 ## Key Capabilities
 
-- **Dual Deep Learning Inference**: Concurrent execution of YOLO11n for road transport object detection and custom accident detection. The accident model architecture is reported only when checkpoint metadata identifies it.
+- **Dual Deep Learning Inference**: Concurrent execution of YOLO11n for road transport object detection and custom accident detection (`pytorch` or `onnx` runtime, optional SAHI sliced inference). The accident model architecture is reported only when checkpoint metadata identifies it.
 - **Persistent Vehicle Tracking**: BoT-SORT multi-object tracking assigning stable track IDs with velocity estimation, motion trails, and optional ReID.
-- **Ground-Plane Kinematic Collision Gating**: Perspective homography calibration translating pixel bounding boxes into real-world coordinates ($m$, $m/s$, $km/h$), tracking pairwise closing speed, Time-to-Collision ($TTC = d / v_{\text{closing}}$), peak deceleration ($m/s^2$), and speed drop before vs. after contact.
+- **Ground-Plane Kinematic Collision Gating & Static-Wreck Filtering**: Perspective homography calibration translating pixel bounding boxes into real-world coordinates ($m$, $m/s$, $km/h$), tracking pairwise closing speed, Time-to-Collision ($TTC = d / v_{\text{closing}}$), peak deceleration ($m/s^2$), speed drop before vs. after contact, and optional static-wreck false-alarm suppression (`static_filter`).
 - **Queued Traffic Suppression Rule**: Prevents false alarms when bumper-to-bumper vehicles in slow-moving traffic overlap without kinematic crash signatures.
 - **Multi-Frame State Machine**: `TENTATIVE -> ACTIVE -> MAINTAINED -> removed` lifecycle absorbing momentary occlusion and transient detector noise.
-- **High-Performance Incident Command Console**: React 18 + Vite frontend with scoped Zustand subscriptions, event-driven vector overlay canvas, 3-tier GPU effects throttling, sub-frame telemetry HUD, and 60-second in-memory ring-buffer scrubber.
-- **Incident Audit & Review Queue**: Virtualized list with single-key operator verdicts (`T` for True Accident, `F` for False Alarm), J/K navigation, video frame-stepping, and exportable audit logs.
+- **Live Road CCTV & Public Camera Ingestion**: SSRF-hardened RTSP/HTTP(S) stream ingestion, optional TfL JamCams and Caltrans CWWP2 importers, honest `feed_kind` labeling (`live_stream`, `looping_clip`, `snapshot`, `local_file`), looping-clip reset/dedupe, snapshot single-frame mode, and secret URL redaction.
+- **High-Performance Incident Command Console**: React 18 + Vite frontend with scoped Zustand subscriptions, event-driven vector overlay canvas, 3-tier GPU effects throttling, sub-frame telemetry HUD, interactive GIS map, and 60-second in-memory ring-buffer scrubber.
+- **Incident Audit, Dossiers & Multi-Channel Alerts**: Virtualized review queue with single-key operator verdicts (`T`/`F`/`U`), J/K navigation, A4 PDF/JSON/CAP 1.2 XML/ZIP evidence dossiers, and optional Telegram/Slack/SMTP/Webhook dispatch (disabled by default for external feeds).
 
 ---
 
@@ -79,64 +80,89 @@ flowchart TD
 
 ```text
 realtime-accident-detection-tracking/
-├── config.yaml          # Master configuration (models, thresholds, tracker, kinematics, gates)
-├── main.py              # CLI batch processing entry point
-├── app.py               # Streamlit web dashboard fallback (legacy)
-├── requirements.txt     # Python backend dependencies
-├── pyproject.toml       # Python packaging and test configuration
-├── README.md            # Comprehensive project documentation
-├── LICENSE              # MIT License
+├── config.yaml              # Master configuration (presets, models, tracker, kinematics, gates, dossier)
+├── .env.example             # Environment template (API_TOKEN, CORS, notifications, TfL/feed guardrails)
+├── main.py                  # CLI batch processing entry point
+├── app.py                   # Streamlit web dashboard fallback (legacy)
+├── requirements.txt         # Python backend dependencies
+├── pyproject.toml           # Python packaging and test configuration
+├── README.md                # Comprehensive project documentation
+├── LICENSE                  # MIT License
 │
-├── api/                 # FastAPI REST & WebSocket backend adapter
-│   ├── main.py          # FastAPI application entry point, CORS, WebSockets
-│   ├── models.py        # Pydantic v2 schemas (telemetry, settings, health, demos)
-│   ├── processor.py     # Reusable FrameProcessor extracting pipeline from main.py
-│   ├── session_manager.py # Session lifecycle, cleanup, and drop counters
-│   ├── range_response.py # HTTP 206 Partial Content / Range header streaming
-│   └── routes_demos.py  # H.264 demo routes & metadata inspection
+├── api/                     # FastAPI REST, SSE & WebSocket backend
+│   ├── main.py              # FastAPI application entry point, auth, CORS, WebSockets
+│   ├── models.py            # Pydantic v2 schemas (telemetry, cameras, feed_kind, dossiers, eval)
+│   ├── db.py                # SQLite persistence for cameras, incidents, verdicts & audit logs
+│   ├── processor.py         # Reusable FrameProcessor extracting pipeline from main.py
+│   ├── session_manager.py   # Session lifecycle, 4-session concurrency cap, SSRF & URL redaction
+│   ├── public_cameras.py    # TfL JamCams / Caltrans CWWP2 importers, SSRF validator, caching & backoff
+│   ├── dossier.py           # On-demand A4 PDF, JSON, CAP 1.2 XML & ZIP evidence dossier builder
+│   ├── evidence.py          # Pre/post-roll clip & snapshot capture with external-feed safety gates
+│   ├── compare.py           # Side-by-side profile A/B simulation runner
+│   ├── sse.py               # Server-Sent Events (SSE) alert stream manager
+│   ├── range_response.py    # HTTP 206 Partial Content / Range header streaming
+│   ├── routes_*.py          # Modular routers (cameras, compare, demos, eval, incidents, notifications)
+│   └── notifications/       # Telegram, Slack, SMTP email & generic webhook dispatchers
 │
-├── web/                 # Modern React 18 + TypeScript + Vite frontend
+├── web/                     # Modern React 18 + TypeScript + Vite frontend
 │   ├── src/
-│   │   ├── api/         # API client & WebSocket streaming protocol manager
-│   │   ├── components/  # VectorOverlayCanvas, VideoStage, AlertBanner, KpiCards, Controls...
-│   │   ├── components/3d# HeroTrafficScene (Three.js WebGL spatial sensor scene)
-│   │   ├── components/dev# PerformanceOverlay (dev-only diagnostic HUD)
-│   │   ├── mock/        # Recorded mock telemetry sequence & standalone runner
-│   │   ├── pages/       # LiveWall, FocusView, ReviewQueue, IncidentDetail, Analytics, Dashboard...
-│   │   ├── store/       # Zustand store with fine-grained scoped selectors
-│   │   ├── utils/       # Bounded frame ring buffer, perfMonitor, audio synthesizer
-│   │   └── test/        # Vitest + React Testing Library component tests
-│   ├── scripts/         # Automated Playwright benchmark & screenshot capture runners
+│   │   ├── api/             # API client, alert SSE stream & WebSocket streaming manager
+│   │   ├── components/      # VectorOverlayCanvas, VideoStage, PublicCameraImportModal, FeedKindBadge...
+│   │   ├── components/3d/   # HeroTrafficScene (lazy-loaded Three.js WebGL spatial scene)
+│   │   ├── components/dev/  # PerformanceOverlay (dev-only diagnostic HUD)
+│   │   ├── mock/            # Recorded mock telemetry sequence & standalone runner
+│   │   ├── pages/           # LiveWall, FocusView, MapView, AnalyzeView, ReviewQueue, IncidentDetail,
+│   │   │                    # AnalyticsView, CompareView, CamerasView, SettingsView, EvaluationView, Dashboard
+│   │   ├── store/           # Zustand store with fine-grained scoped selectors
+│   │   ├── utils/           # Bounded frame ring buffer, perfMonitor, audio synthesizer, notifications
+│   │   └── test/            # Vitest + React Testing Library suites (18 test files, 82 tests)
+│   ├── scripts/             # Playwright benchmark, GIS verification & screenshot capture runners
 │   ├── package.json
 │   └── vite.config.ts
 │
-├── models/              # Model weights directory
-│   ├── accident_yolo11s.pt # Custom accident weights (architecture must be confirmed from checkpoint metadata)
-│   └── yolo11n.pt       # Pretrained COCO vehicle detection weights
+├── models/                  # Model weights directory
+│   ├── accident_yolo11s.pt  # Custom accident weights (architecture confirmed from checkpoint metadata)
+│   └── yolo11n.pt           # Pretrained COCO vehicle detection weights
 │
-├── src/                 # Core modular computer vision engine
-│   ├── __init__.py      # Clean public package API
-│   ├── detector.py      # Dual YOLO model loader, SAHI sliced inference & integrity filter
-│   ├── tracker.py       # BoT-SORT tracking integration with persistent IDs
-│   ├── accident_logic.py# State machine, IoU matching, vehicle suppression
-│   ├── calibration.py   # Ground-plane homography & perspective transformations
-│   ├── kinematics.py    # Ground-plane velocity, acceleration, TTC & speed drop calculations
-│   └── visualizer.py    # OpenCV annotation overlays, alert banners & HUD telemetry
+├── src/                     # Core modular computer vision engine
+│   ├── __init__.py          # Clean public package API
+│   ├── detector.py          # Dual YOLO loader (PyTorch/ONNX), SAHI sliced inference & integrity filter
+│   ├── tracker.py           # BoT-SORT tracking integration with persistent IDs
+│   ├── accident_logic.py    # State machine, IoU matching, static-wreck filter & vehicle suppression
+│   ├── calibration.py       # Ground-plane homography & perspective transformations
+│   ├── kinematics.py        # Ground-plane velocity, acceleration, TTC & speed drop calculations
+│   └── visualizer.py        # OpenCV annotation overlays, alert banners & HUD telemetry
 │
-├── docs/                # Documentation & evaluation artifacts
-│   ├── benchmarks/      # Reproducible before/after frontend benchmark data
-│   │   ├── frontend-baseline.json
-│   │   └── frontend-optimized.json
-│   └── screenshots/     # Console screenshots & visual tour
+├── scripts/                 # CLI tooling & verification utilities
+│   ├── import_public_cameras.py  # Controlled public camera importer/remover (default 5, max 10)
+│   ├── seed_demo_cameras.py      # Synthetic demo camera seeder
+│   ├── generate_sample_dossier.py # Sample A4 PDF dossier generator
+│   ├── evaluate.py / metrics.py  # Offline clip evaluation & Wilson CI reporting
+│   ├── calibrate_camera.py       # Interactive homography calibration tool
+│   ├── benchmark.py / profile_pipeline.py # Throughput & latency profiling
+│   └── export_models.py / verify_parity.py # ONNX export & parity verification
 │
-└── tests/               # Automated test suites (66 backend pytest tests)
-    ├── test_accident_logic.py # 19 tests for state machine, kinematics, IoU, timeouts
-    ├── test_calibration.py    # 6 tests for homography and ground-plane projection
-    ├── test_kinematics.py     # 7 tests for velocity smoothing, TTC, and deceleration
-    ├── test_metrics.py        # 10 tests for evaluation and benchmark scoring
-    ├── test_notifications.py  # 7 tests for dispatch and alert delivery
-    ├── test_api.py            # 9 tests for FastAPI REST routes, upload, and range streaming
-    └── test_api_v2.py         # 8 tests for sessions, cameras, and WebSocket flows
+├── docs/                    # Documentation & evaluation artifacts
+│   ├── data-sources.md      # Official public road-camera terms, attribution & polling guardrails
+│   ├── eval-audit.md        # Evaluation dataset inventory, run audit & bundle verification
+│   ├── benchmarks/          # Reproducible before/after frontend benchmark data
+│   ├── design/              # UI audit, before/after & design system documentation
+│   └── screenshots/         # Console screenshots & visual tour
+│
+└── tests/                   # Automated backend test suite (140 pytest tests across 13 files)
+    ├── test_accident_logic.py     # 24 tests for state machine, kinematics, IoU, timeouts
+    ├── test_api.py                # 17 tests for FastAPI REST routes, upload & range streaming
+    ├── test_api_v2.py             # 10 tests for sessions, cameras & WebSocket flows
+    ├── test_calibration.py        # 6 tests for homography & ground-plane projection
+    ├── test_detector_device.py    # 5 tests for device selection & detector initialization
+    ├── test_dossier.py            # 9 tests for PDF, JSON, CAP XML & ZIP dossier generation
+    ├── test_kinematics.py         # 8 tests for velocity smoothing, TTC & deceleration
+    ├── test_live_streams.py       # 32 tests for SSRF DNS/IP checks, URL redaction, feed_kind & CLI cap
+    ├── test_metrics.py            # 10 tests for evaluation & benchmark scoring
+    ├── test_notifications.py      # 7 tests for multi-channel dispatch & cooldowns
+    ├── test_rtsp_reliability.py   # 2 tests for RTSP reconnect & stream resilience
+    ├── test_static_wreck_filter.py# 7 tests for stationary-wreck false-alarm suppression
+    └── test_video_playback.py     # 3 tests for video decoding & playback handling
 ```
 
 ---
@@ -149,13 +175,15 @@ realtime-accident-detection-tracking/
 
 The platform features an operator-grade **Incident Command Console** designed for keyboard-first CCTV surveillance, rapid alert verification, and auditability:
 
-- **Live Wall (`/`)**: 1, 2, or 4-tile grid supporting multi-camera operations. Features "Alerts First" dynamic sorting that floats cameras with confirmed hazards to the top, real-time status indicators, and one-click camera isolation.
+- **Live Wall (`/`)**: 1, 2, or 4-tile grid supporting multi-camera operations. Features "Alerts First" dynamic sorting that floats cameras with confirmed hazards to the top, `FeedKindBadge` indicators for non-live feeds (`Looping Clip` / `Snapshot`), attribution footers, and one-click camera isolation.
 - **Focus View (`/camera/:id`)**: Tactical single-camera console featuring sub-frame vector rendering (motion trails, ghost vehicle outlines, speed vectors, hazard brackets), hover inspector popover, and a **60-second in-memory timeline scrubber** capped at 300 frames / 60 MB RAM with instantaneous return to LIVE.
+- **Analyze (`/analyze`) & Dashboard (`/dashboard`)**: Offline video upload & batch inspection workspace with lazy-loaded 3D spatial sensor hero scene (`HeroTrafficScene`) and operational KPI overview.
 - **Incident Review Queue (`/incidents`)**: Virtualized review queue with single-key operator verdicts (`T` for True Accident, `F` for False Alarm, `U` for Unsure), J/K keyboard navigation, multi-field filtering, 10-second undo window, and CSV export.
 - **Incident Detail View (`/incidents/:id`)**: Synchronized H.264 clip player with custom frame-stepping, 0.25x–2.0x playback rates, loop event window (5s pre-roll to 5s post-roll), evidence ZIP package downloader, kinematic telemetry charts, and immutable audit logs.
-- **Traffic Analytics (`/analytics`)**: Hourly and daily volume histograms, origin breakdown, and operator-reviewed verdict outcomes with strict honesty caveats.
-- **A/B Pipeline Comparison (`/compare`)**: Side-by-side simulation runner testing two parameter profiles against identical video footage.
-- **CCTV Network & ROI Editor (`/cameras`)**: Coordinate grid placement map and interactive ignore-region polygon editor to discard nuisance detections (parking lots, billboards) server-side.
+- **Traffic Analytics (`/analytics`)**: Hourly and daily volume histograms, origin breakdown, and operator-reviewed verdict outcomes with strict honesty caveats (looping-clip and snapshot feeds are excluded from analytics aggregates).
+- **A/B Pipeline Comparison (`/compare`) & Evaluation (`/evaluation`)**: Side-by-side simulation runner testing two parameter profiles against identical footage, plus offline evaluation audit viewer.
+- **CCTV Network, ROI Editor & Public Camera Importer (`/cameras`)**: Coordinate grid placement map, interactive ignore-region polygon editor to discard nuisance detections server-side, and a **Public Camera Import Modal** for TfL JamCams and Caltrans CWWP2 feeds.
+- **Settings (`/settings`)**: Runtime presets, inference backend, session-only `API_TOKEN` storage, notification channel configuration, and model warmup controls.
 - **Power Tools**: Global Command Palette (`⌘K`), Keyboard Help Map (`?`), WebAudio synthesized alarm chimes, and dual-language UI (English & Hindi).
 
 ### Console Screenshot Gallery
@@ -256,6 +284,21 @@ Map settings retain the provider selection and a custom tile URL in the current 
 #### Frontend key handling
 
 Vite embeds **every `VITE_*` environment variable in the public frontend bundle**. Only use provider keys specifically safe for browser exposure, restrict them by site/domain and provider-side URL policy, and never put secret/server-side keys in a `VITE_*` variable. Optional map settings are listed in [`.env.example`](./.env.example); put frontend values in `web/.env`.
+
+### Controlled Public Camera Import & Removal CLI
+
+For importing a bounded set of public road cameras outside the UI (after reviewing [docs/data-sources.md](docs/data-sources.md)):
+
+```bash
+# Import up to 5 TfL JamCam feeds (default 5, hard maximum 10; all stay idle until opened)
+python scripts/import_public_cameras.py import --provider tfl --limit 5 --mode video
+
+# Import up to 5 Caltrans CWWP2 feeds for a district (e.g., D7)
+python scripts/import_public_cameras.py import --provider caltrans --district D7 --limit 5
+
+# Remove previously imported public cameras (by provider or specific --id)
+python scripts/import_public_cameras.py remove --provider all
+```
 
 ### Synthetic Demo Data Seeding Script
 
@@ -394,51 +437,89 @@ python main.py --source 0 --show
 ## Configuration (`config.yaml`)
 
 ```yaml
-# Hardware Device ("cuda", "cpu", or "auto")
+# Hardware Device: "cuda", "cpu", or "auto"
 device: "auto"
+
+# Shipped parameter presets. Select in evaluation with --preset.
+default_preset: "baseline"
+presets:
+  baseline:
+    accident_conf: 0.40
+    confirm_seconds: 0.17
+    confirm_hits: 5
+  conservative:
+    accident_conf: 0.50
+    confirm_seconds: 0.20
+    confirm_hits: 6
+
+# Inference Runtime Backend: "pytorch" (default) or "onnx"
+inference:
+  backend: "pytorch"
+  imgsz: 640                              # Inference image size: 640 (default), 480, or 416
+  half_precision: false                  # MPS/PyTorch only; disabled by default until accuracy is verified
+  accident_inference_interval: 1         # Run the accident model every N frames
+  accident_min_vehicle_distance_px: 0.0  # 0 disables proximity gating
+
+preview:
+  jpeg_quality: 80
+  max_width: 0                           # 0 preserves source resolution
+  async_queue: false                     # Bounded async preview queue (off by default)
+
+performance:
+  min_analyzed_fps: 8.0                  # Warn operators when live analysis falls below this rate
+  sahi:
+    enabled: false                       # Enable Sliced Aided Hyper Inference
+    slice_size: 640
+    overlap_ratio: 0.20
+    merge_iou_threshold: 0.50
+    slice_every_n_frames: 3
 
 models:
   accident:
     weights: "models/accident_yolo11s.pt"
-    conf_threshold: 0.40
+    conf_threshold: 0.50
     iou_threshold: 0.45
   vehicle:
     weights: "models/yolo11n.pt"
     conf_threshold: 0.35
     iou_threshold: 0.50
-    classes: [1, 2, 3, 5, 7] # bicycle, car, motorcycle, bus, truck
-
-inference:
-  imgsz: 640                # Inference image dimension (640, 960, 1280)
-  sahi:
-    enabled: false          # Sliced inference for distant/small vehicles
-    slice_height: 320
-    slice_width: 320
-    overlap_ratio: 0.20
-    cadence: 1              # Run SAHI every Nth frame to preserve FPS
+    classes: [1, 2, 3, 5, 7]             # bicycle, car, motorcycle, bus, truck
 
 tracker:
   type: "botsort.yaml"
   max_history: 30
-  with_reid: false          # Appearance ReID embeddings
+  with_reid: false                       # Appearance ReID embeddings
+
+logic:
+  persistence_seconds: 0.50              # Hold confirmed accident box across temporary loss
+  confirm_seconds: 0.20                  # Detection window required to confirm ACTIVE
+  tentative_grace_seconds: 0.07
+  confirm_hits: 6                        # Hits required within confirm_window
+  confirm_window: 8                      # Window size in frames
+  tentative_grace: 2                     # Lost frames before discarding a TENTATIVE zone
+  persistence_frames: 15
+  containment_threshold: 0.50            # Vehicle suppression containment ratio
+  iou_match_threshold: 0.30
+  smoothing_alpha: 0.70
+  suppress_vehicle_labels: true
+  use_collision_heuristic: true
 
 accident:
   kinematic_gate:
-    enabled: false          # Ground-plane Time-to-Collision & deceleration gating
-    mode: "boost"           # "require" (must satisfy kinematics) or "boost" (boosts confidence)
-    min_ttc_before_contact_s: 1.8
-    min_decel_mps2: 4.5
+    enabled: false                       # Ground-plane Time-to-Collision & deceleration gating
+    mode: "require"                      # "require" or "boost"
+    min_ttc_before_contact_s: 2.0
+    min_decel_mps2: 4.0
     min_relative_speed_drop_mps: 3.0
     lookback_window_s: 1.0
-
-logic:
-  persistence_seconds: 0.50 # Hold confirmed accident box across temporary occlusion
-  confirm_seconds: 0.17     # Detection window required to confirm ACTIVE
-  confirm_hits: 5           # Hits required within confirm_window
-  confirm_window: 8         # Window size in frames
-  tentative_grace: 2        # Frame grace period before dropping tentative tracks
-  containment_threshold: 0.50 # Vehicle suppression containment ratio
-  use_collision_heuristic: true # Enable pairwise kinematic collision heuristic
+    stationary_speed_mps: 1.2
+  static_filter:
+    enabled: false                       # Optional static-wreck false-alarm filter
+    mode: "suppress"                     # "suppress" or "flag_only"
+    min_observed_s: 3.0
+    max_speed_threshold: 3.0             # km/h (calibrated cameras)
+    max_speed_threshold_px_s: 12.0       # px/s fallback (uncalibrated cameras)
+    require_no_prior_contact: true
 
 visualization:
   show_tracking_ids: true
@@ -446,25 +527,32 @@ visualization:
   show_alert_banner: true
   show_hud_stats: true
   line_thickness: 2
+
+dossier:
+  pre_roll_seconds: 5.0
+  post_roll_seconds: 5.0
+  include_license_plates_and_faces: false
+  attach_to_notifications: false
 ```
 
 ---
 
 ## Running Tests & Quality Verification
 
-### Python Backend Test Suite (75 tests)
+### Python Backend Test Suite (140 tests across 13 files)
 ```bash
 pytest tests/ -v
 ```
 
-### React Frontend Test Suite (44 tests, 11 test suites)
+### React Frontend Test Suite (82 tests across 18 test files)
 ```bash
 cd web && npm test -- --run
 ```
 
-### TypeScript Compilation & Production Build
+### TypeScript Compilation, Lint & Production Build
 ```bash
 cd web && npm run typecheck
+cd web && npm run lint
 cd web && npm run build
 ```
 
